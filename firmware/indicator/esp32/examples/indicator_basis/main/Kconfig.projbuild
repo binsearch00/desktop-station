@@ -34,4 +34,11 @@ menu "Desktop Station"
         string "Fixed or fallback longitude (decimal degrees)"
         default ""
 
+    config STATION_HOST_LINK_KEY
+        string "Mac status link key (64 hexadecimal characters)"
+        default ""
+        help
+            A locally generated hex key authenticates the UDP status messages.
+            Leave empty to keep the receiver disabled.
+
 endmenu

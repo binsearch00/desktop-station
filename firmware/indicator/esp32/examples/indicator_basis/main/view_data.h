@@ -151,6 +151,7 @@ enum {
     VIEW_EVENT_SCREEN_CTRL,   // bool  0:disable , 1:enable
     VIEW_EVENT_WEATHER_LOCATION, // struct weather_location
     VIEW_EVENT_WEATHER,          // struct weather_view_data
+    VIEW_EVENT_HOST_STATUS,      // struct host_status
 
     VIEW_EVENT_ALL,
 };

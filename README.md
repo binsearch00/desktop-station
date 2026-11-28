@@ -12,6 +12,7 @@ V0.0 已建立可复现的原厂源码和编译基线，完成 ESP32-S3 实机�
 
 - [V0.1 时钟和天气](docs/v0.1.md)记录三日预报、固定城市和 IP 自动定位的配置方式。
 - [V0.2 室内环境](docs/v0.2.md)记录四项传感器读数、首页摘要和串口数据验证。
+- [V0.3 Mac mini 联动](docs/v0.3.md)记录局域网状态与 Codex 桌面 Hooks。
 - [D1S 固件](firmware/indicator/)包含已验证的 ESP32-S3 和 RP2040 原厂源码。
 - [室外节点固件](firmware/outdoor-sensor/)包含 XIAO nRF52840 的 BLE 与 SHT40 编译验证程序。
 - [Mac 联动](host/)、[界面](ui/)与[硬件](hardware/)记录各部分的开发范围。

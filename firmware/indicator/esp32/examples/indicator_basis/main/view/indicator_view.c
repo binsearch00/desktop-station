@@ -7,6 +7,7 @@
 #include "indicator_time.h"
 #include "indicator_weather_view.h"
 #include "indicator_indoor_view.h"
+#include "indicator_host_view.h"
 
 #include "esp_wifi.h"
 #include <time.h>
@@ -795,6 +796,9 @@ static void __view_event_handler(void* handler_args, esp_event_base_t base, int3
         case VIEW_EVENT_WEATHER:
             indicator_weather_view_update(event_data);
             break;
+        case VIEW_EVENT_HOST_STATUS:
+            indicator_host_view_update(event_data);
+            break;
 
         case VIEW_EVENT_TIME_CFG_UPDATE: {
             ESP_LOGI(TAG, "event: VIEW_EVENT_TIME_CFG_UPDATE");
@@ -1037,6 +1041,7 @@ int indicator_view_init(void)
     clock_update(true);
     indicator_weather_view_init();
     indicator_indoor_view_init();
+    indicator_host_view_init();
 
     wifi_list_event_init();
     sensor_chart_event_init();

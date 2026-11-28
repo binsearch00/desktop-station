@@ -2,4 +2,20 @@
 
 Mac mini 通过局域网提供主机在线状态、CPU／内存／磁盘使用情况，以及 Codex 和其他 AI 工具的状态。D1S 独立处理时间、天气和环境传感器功能。
 
-实现阶段优先验证 Codex 桌面客户端可用的状态来源，覆盖任务运行、等待人工确认、完成和失败。联动协议、额度数据及 Buddy 接入仍待验证。
+## 本机运行
+
+Mac 状态发送器需要 Python 3.9 或更新版本。安装 `host/requirements.txt` 后，在仓库根目录运行以下命令。地址取 D1S 当前的局域网 IPv4。
+
+```sh
+python3 host/bridge.py --target 192.168.1.25 --key-file work/v0.3/host-private/mac-link.key
+```
+
+本地密钥文件应包含 64 个十六进制字符。D1S 编译时的 `CONFIG_STATION_HOST_LINK_KEY` 使用同一密钥。地址、密钥、生成配置和运行记录放在 Git 忽略的 `work/` 下。`--once` 发送一次后退出，便于测试。Mac 每五秒发送一次，D1S 通过首页的 **Mac link** 入口显示 CPU、内存、数据卷使用率及 Codex 状态。
+
+## Codex 项目状态
+
+将 `host/codex-hooks.json` 安装为项目内的 `.codex/hooks.json`。如果已有 Hooks，保留原配置并合并条目。配置只针对这个项目，桌面客户端第一次使用前需要在 **Settings → Hooks** 或输入框旁的 **Review hooks** 审核。Hook 命令不输出审批结果，传给发送器的只有状态和时间。[Codex Hooks](https://learn.chatgpt.com/docs/hooks)
+
+UDP 消息通过 HMAC-SHA256 验证，Mac 单向发送到 D1S 的 UDP `44831`。消息内容为版本标记、UTC 毫秒、三个利用率百分比和一个状态码。状态消息不接受设备控制指令。固件验证时间窗口和递增时间戳，停止收到有效帧超过十五秒后清空显示。
+
+[V0.3 开发记录](../docs/v0.3.md)
