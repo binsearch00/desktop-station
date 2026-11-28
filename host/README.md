@@ -14,7 +14,7 @@ python3 host/bridge.py --target 192.168.1.25 --key-file work/v0.3/host-private/m
 
 ## Codex 项目状态
 
-将 `host/codex-hooks.json` 安装为项目内的 `.codex/hooks.json`。如果已有 Hooks，保留原配置并合并条目。配置只针对这个项目，桌面客户端第一次使用前需要在 **Settings → Hooks** 或输入框旁的 **Review hooks** 审核。Hook 命令不输出审批结果，传给发送器的只有状态和时间。[Codex Hooks](https://learn.chatgpt.com/docs/hooks)
+将 `host/codex-hooks.json` 安装为项目内的 `.codex/hooks.json`。如果已有 Hooks，保留原配置并合并条目。配置只针对这个项目，桌面客户端第一次使用前需要在 **Settings → Hooks** 或输入框旁的 **Review hooks** 审核。Hook 命令不输出审批结果，传给发送器的只有状态和时间。从 `0.3.2-dev` 起，首页显示 `Codex project`。缺少近期事件时显示 `No data`。[Codex Hooks](https://learn.chatgpt.com/docs/hooks)
 
 UDP 消息通过 HMAC-SHA256 验证，Mac 单向发送到 D1S 的 UDP `44831`。消息内容为版本标记、UTC 毫秒、三个利用率百分比和一个状态码。状态消息不接受设备控制指令。固件验证时间窗口和递增时间戳，停止收到有效帧超过十五秒后清空显示。
 

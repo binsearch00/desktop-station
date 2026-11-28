@@ -17,7 +17,7 @@ static lv_obj_t *label_at(lv_obj_t *parent, const lv_font_t *font, uint32_t colo
 static const char *codex_label(enum host_codex_state state)
 {
     switch (state) {
-        case HOST_CODEX_UNKNOWN:     return "No recent activity";
+        case HOST_CODEX_UNKNOWN:     return "No data";
         case HOST_CODEX_IDLE:        return "Idle";
         case HOST_CODEX_RUNNING:     return "Running";
         case HOST_CODEX_APPROVAL:    return "Approval requested";
@@ -62,7 +62,8 @@ void indicator_host_view_update(const struct host_status *status)
     lv_label_set_text(host_status_label, online ? "Online" :
                       (status->configured ? "Offline" : "Link setup required"));
     lv_obj_set_style_text_color(host_status_label, lv_color_hex(online ? 0x79C6AA : 0xB3C5D4), 0);
-    lv_label_set_text_fmt(codex_status_label, "Codex  %s", online ? codex_label(status->codex) : "--");
+    lv_label_set_text_fmt(codex_status_label, "Codex project  %s",
+                          online ? codex_label(status->codex) : "--");
     lv_obj_set_style_text_color(codex_status_label,
         lv_color_hex(online && status->codex == HOST_CODEX_APPROVAL ? 0xF2C779 : 0xB3C5D4), 0);
 
