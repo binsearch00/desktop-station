@@ -10,6 +10,9 @@
 
 V0.0 已建立可复现的原厂源码和编译基线，完成 ESP32-S3 实机烧录、整片恢复和启动验证。接下来的里程碑依次是时钟与天气、室内环境、Mac 联动、BLE 室外节点，然后推进历史数据、功耗与界面优化。
 
-项目各部分随迭代加入。D1S 与室外节点固件分别放在 `firmware/indicator` 和 `firmware/outdoor-sensor`，Mac 服务放在 `host`，界面素材和硬件资料分别放在 `ui` 和 `hardware`，开发与测试记录放在 `docs`。
+- [D1S 固件](firmware/indicator/)包含已验证的 ESP32-S3 和 RP2040 原厂源码。
+- [室外节点固件](firmware/outdoor-sensor/)包含 XIAO nRF52840 的 BLE 与 SHT40 编译验证程序。
+- [Mac 联动](host/)、[界面](ui/)与[硬件](hardware/)记录各部分的开发范围。
+- [V0.0 开发记录](docs/v0.0.md)包含工具链、实机验证与恢复结果。
 
-[V0.0 开发记录](docs/v0.0.md)
+Mac 本地的工具链、构建目录和实机恢复备份存放于 `work/`。

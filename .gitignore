@@ -1,4 +1,4 @@
-/.DS_Store
+.DS_Store
 /work/
 /outputs/
 
@@ -6,6 +6,8 @@
 .env.*
 !.env.example
 *.pem
+!/firmware/indicator/esp32/examples/indicator_basis/main/timeapi_cert.pem
+!/firmware/indicator/esp32/examples/indicator_openai/main/timeapi_cert.pem
 *.key
 *.p12
 *.bin
