@@ -1,0 +1,37 @@
+menu "Desktop Station"
+
+    config STATION_DEFAULT_UTC_OFFSET
+        int "Clock fallback UTC offset (hours)"
+        range -12 14
+        default 8
+        help
+            Used before automatic time zone lookup succeeds. Manual time zone
+            settings in the original interface take precedence.
+
+    config STATION_CLOCK_USE_IP_ZONE
+        bool "Allow the original IP-based time zone lookup"
+        default y
+        help
+            Disable to keep the configured UTC offset when automatic time
+            zone mode is selected on the device.
+
+    config STATION_WEATHER_AUTO_LOCATION
+        bool "Estimate weather location by public IP"
+        default n
+        help
+            Uses the city lookup already performed by the original firmware.
+            The fixed location is used until that lookup supplies coordinates.
+
+    config STATION_WEATHER_CITY
+        string "Fixed or fallback weather city (Latin characters)"
+        default ""
+
+    config STATION_WEATHER_LATITUDE
+        string "Fixed or fallback latitude (decimal degrees)"
+        default ""
+
+    config STATION_WEATHER_LONGITUDE
+        string "Fixed or fallback longitude (decimal degrees)"
+        default ""
+
+endmenu

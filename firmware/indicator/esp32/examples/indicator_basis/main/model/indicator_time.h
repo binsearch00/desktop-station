@@ -12,9 +12,11 @@ extern "C" {
 
 //ntp sync
 int indicator_time_init(void);
+bool indicator_time_display_ready(void);
+bool indicator_time_network_ready(void);
 
 // set TZ
-int indicator_time_net_zone_set( char *p);
+void indicator_time_net_zone_set(const char *zone);
 
 #ifdef __cplusplus
 }

@@ -1,6 +1,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "esp_log.h"
+#include "esp_app_desc.h"
 #include "bsp_board.h"
 #include "lv_port.h"
 #include "esp_event.h"
@@ -11,8 +12,6 @@
 //#include "indicator_controller.h"
 
 static const char *TAG = "app_main";
-
-#define VERSION   "v1.0.0"
 
 #define SENSECAP  "\n\
    _____                      _________    ____         \n\
@@ -31,7 +30,7 @@ esp_event_loop_handle_t view_event_handle;
 
 void app_main(void)
 {
-    ESP_LOGI("", SENSECAP, VERSION, __DATE__, __TIME__);
+    ESP_LOGI("", SENSECAP, esp_app_get_description()->version, __DATE__, __TIME__);
 
     ESP_ERROR_CHECK(bsp_board_init());
     lv_port_init();

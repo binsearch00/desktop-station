@@ -2,8 +2,13 @@
 #include "freertos/semphr.h"
 #include "esp_tls.h"
 #include "esp_http_client.h"
+#include "esp_netif.h"
+#include "esp_wifi.h"
 #include "cJSON.h"
 #include "indicator_time.h"
+#include "weather_forecast.h"
+#include <stdatomic.h>
+#include <stdlib.h>
 
 #include "lwip/err.h"
 #include "lwip/sockets.h"
@@ -32,6 +37,7 @@ struct indicator_city
     char city[32];
     char timezone[64];
     int  local_utc_offset;
+    struct weather_location weather_location;
     // char country[32];
 
 };
@@ -42,7 +48,7 @@ static struct indicator_city __g_city_model;
 
 static SemaphoreHandle_t   __g_http_com_sem;
 
-static bool net_flag = false;
+static atomic_bool net_flag;
 
 static char local_response_buffer[MAX_HTTP_OUTPUT_BUFFER] = {0};
 
@@ -60,11 +66,9 @@ static int __city_data_prase(const char *p_str)
     }
    
     cjson_item = cJSON_GetObjectItem(root, "status");
-    if( cjson_item != NULL  && cjson_item->valuestring != NULL) {
-        if( strcmp(cjson_item->valuestring, "success") != 0 ) {
-            ret = -2;
-            goto prase_end;
-        }
+    if (!cJSON_IsString(cjson_item) || strcmp(cjson_item->valuestring, "success") != 0) {
+        ret = -2;
+        goto prase_end;
     }
     cjson_item = cJSON_GetObjectItem(root, "city");
     if( cjson_item != NULL  && cjson_item->valuestring != NULL) {
@@ -79,6 +83,15 @@ static int __city_data_prase(const char *p_str)
     cjson_item = cJSON_GetObjectItem(root, "timezone");
     if( cjson_item != NULL  && cjson_item->valuestring != NULL) {
         strncpy(__g_city_model.timezone,  cjson_item->valuestring, sizeof(__g_city_model.timezone)-1);
+    }
+    const cJSON *lat = cJSON_GetObjectItemCaseSensitive(root, "lat");
+    const cJSON *lon = cJSON_GetObjectItemCaseSensitive(root, "lon");
+    struct weather_location *location = &__g_city_model.weather_location;
+    memset(location, 0, sizeof(*location));
+    if (cJSON_IsNumber(lat) && cJSON_IsNumber(lon)) {
+        snprintf(location->city, sizeof(location->city), "%s", __g_city_model.city);
+        location->latitude = lat->valuedouble;
+        location->longitude = lon->valuedouble;
     }
 prase_end:
 
@@ -271,13 +284,13 @@ static int __city_get(void)
         int recv_len = 0;
         bzero(local_response_buffer, sizeof(local_response_buffer));
 
-        do {
+        while (recv_len < (int)sizeof(local_response_buffer) - 1) {
             r = read(s, local_response_buffer + recv_len, sizeof(local_response_buffer)-1-recv_len);
-            recv_len += r;
-            for(int i = 0; i < r; i++) {
-                putchar(local_response_buffer[i+recv_len]);
+            if (r <= 0) {
+                break;
             }
-        } while(r > 0);
+            recv_len += r;
+        }
 
         ESP_LOGI(TAG, "... done reading from socket. Last read return=%d errno=%d.", r, errno);
         close(s);
@@ -293,6 +306,7 @@ static int __city_get(void)
         }
 
     }
+    return -1;
 }
 
 #endif
@@ -717,7 +731,11 @@ static void __indicator_http_task(void *p_arg)
 
     bool city_flag = false;
     bool ip_flag = false;
+#ifdef CONFIG_STATION_CLOCK_USE_IP_ZONE
     bool time_zone_flag = false;
+#else
+    bool time_zone_flag = true;
+#endif
 
     xSemaphoreTake(__g_http_com_sem, portMAX_DELAY);
 
@@ -736,10 +754,17 @@ static void __indicator_http_task(void *p_arg)
                 city_flag = true;
                 ip_flag= true;
                 esp_event_post_to(view_event_handle, VIEW_EVENT_BASE, VIEW_EVENT_CITY, &__g_city_model.city, sizeof(__g_city_model.city), portMAX_DELAY);
+#ifdef CONFIG_STATION_WEATHER_AUTO_LOCATION
+                const struct weather_location *location = &__g_city_model.weather_location;
+                if (weather_location_valid(location)) {
+                    esp_event_post_to(view_event_handle, VIEW_EVENT_BASE, VIEW_EVENT_WEATHER_LOCATION,
+                                      location, sizeof(*location), portMAX_DELAY);
+                }
+#endif
             }
         }
 
-        if( net_flag && !ip_flag ) {
+        if (net_flag && !ip_flag && !time_zone_flag) {
             ESP_LOGI(TAG, "Get ip...");
             err = __ip_get(__g_city_model.ip, sizeof(__g_city_model.ip));
             if( err ==0 ) {
@@ -752,14 +777,14 @@ static void __indicator_http_task(void *p_arg)
             err =  __time_zone_get(__g_city_model.ip); 
             if( err == 0) {
                 char zone_str[32];
-                float zone = __g_city_model.local_utc_offset / 3600.0;
-
-                if( zone >= 0) {
-                    snprintf(zone_str, sizeof(zone_str) - 1, "UTC-%.1f", zone);
-                } else {
-                    snprintf(zone_str, sizeof(zone_str) - 1, "UTC+%.1f", 0 - zone);
+                int minutes = __g_city_model.local_utc_offset / 60;
+                if (minutes >= -12 * 60 && minutes <= 14 * 60) {
+                    char sign = minutes < 0 ? '+' : '-';
+                    int absolute_minutes = abs(minutes);
+                    snprintf(zone_str, sizeof(zone_str), "UTC%c%02d:%02d", sign,
+                             absolute_minutes / 60, absolute_minutes % 60);
+                    indicator_time_net_zone_set(zone_str);
                 }
-                indicator_time_net_zone_set( zone_str );
 
                 time_zone_flag = true;
             }
@@ -769,41 +794,36 @@ static void __indicator_http_task(void *p_arg)
             break;
         }
 
-        vTaskDelay(pdMS_TO_TICKS(1000));
+        vTaskDelay(pdMS_TO_TICKS(5000));
         
     }
     vTaskDelete(NULL);
 }
 
-static void __view_event_handler(void* handler_args, esp_event_base_t base, int32_t id, void* event_data)
+static void on_network(void *arg, esp_event_base_t base, int32_t id, void *data)
 {
-    switch (id)
-    {
-        case VIEW_EVENT_WIFI_ST: {
-            ESP_LOGI(TAG, "event: VIEW_EVENT_WIFI_ST");
-            struct view_data_wifi_st *p_st = ( struct view_data_wifi_st *)event_data;
-            if( p_st->is_network) {
-                net_flag = true;
-                xSemaphoreGive(__g_http_com_sem); //right away  get city and time zone
-            } else {
-                net_flag = false;
-            }
-            break;
-        }
-        default:
-            break;
+    net_flag = base == IP_EVENT;
+    if (net_flag) {
+        xSemaphoreGive(__g_http_com_sem);
     }
 }
 
 int indicator_city_init(void)
 {
     __g_http_com_sem = xSemaphoreCreateBinary();
-    
+    if (__g_http_com_sem == NULL) {
+        return ESP_ERR_NO_MEM;
+    }
+    ESP_ERROR_CHECK(esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP, on_network, NULL));
+    ESP_ERROR_CHECK(esp_event_handler_register(WIFI_EVENT, WIFI_EVENT_STA_DISCONNECTED, on_network, NULL));
+    esp_netif_t *station = esp_netif_get_handle_from_ifkey("WIFI_STA_DEF");
+    esp_netif_ip_info_t address;
+    if (station != NULL && esp_netif_get_ip_info(station, &address) == ESP_OK && address.ip.addr != 0) {
+        net_flag = true;
+        xSemaphoreGive(__g_http_com_sem);
+    }
     xTaskCreate(&__indicator_http_task, "__indicator_http_task", 1024 * 5, NULL, 10, NULL);
-
-    ESP_ERROR_CHECK(esp_event_handler_instance_register_with(view_event_handle, 
-                                                        VIEW_EVENT_BASE, VIEW_EVENT_WIFI_ST, 
-                                                        __view_event_handler, NULL, NULL));                                                        
+    return ESP_OK;
 }
 
 

@@ -5,6 +5,7 @@
 #include "indicator_time.h"
 #include "indicator_btn.h"
 #include "indicator_city.h"
+#include "indicator_weather.h"
 
 int indicator_model_init(void)
 {
@@ -12,7 +13,10 @@ int indicator_model_init(void)
     indicator_sensor_init();
     indicator_wifi_init();
     indicator_time_init();
+    indicator_weather_init();
+#if defined(CONFIG_STATION_WEATHER_AUTO_LOCATION) || defined(CONFIG_STATION_CLOCK_USE_IP_ZONE)
     indicator_city_init();
+#endif
     indicator_display_init();  // lcd bl on
     indicator_btn_init();
 }

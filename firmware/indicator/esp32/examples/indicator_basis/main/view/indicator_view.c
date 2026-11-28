@@ -4,6 +4,8 @@
 #include "ui.h"
 #include "ui_helpers.h"
 #include "indicator_util.h"
+#include "indicator_time.h"
+#include "indicator_weather_view.h"
 
 #include "esp_wifi.h"
 #include <time.h>
@@ -12,6 +14,39 @@
 
 
 static const char *TAG = "view";
+static lv_obj_t *clock_period;
+
+static void clock_update(bool time_format_24)
+{
+    time_t now = time(NULL);
+    struct tm local;
+    if (!indicator_time_display_ready() || localtime_r(&now, &local) == NULL) {
+        lv_label_set_text(ui_hour_dis, "");
+        lv_label_set_text(ui_min_dis, "");
+        lv_label_set_text(ui_time2, "");
+        lv_label_set_text(ui_time3, "");
+        lv_label_set_text(ui_date, "Waiting for time sync");
+        lv_label_set_text(clock_period, "");
+        return;
+    }
+
+    int hour = local.tm_hour;
+    const char *period = "";
+    if (!time_format_24) {
+        period = hour < 12 ? "AM" : "PM";
+        hour = (hour + 11) % 12 + 1;
+    }
+    lv_label_set_text_fmt(ui_hour_dis, "%02d", hour);
+    lv_label_set_text_fmt(ui_min_dis, "%02d", local.tm_min);
+    lv_label_set_text_fmt(ui_time2, "%02d:%02d", hour, local.tm_min);
+    lv_label_set_text_fmt(ui_time3, "%02d:%02d", hour, local.tm_min);
+    lv_label_set_text(clock_period, period);
+
+    char date[32];
+    if (strftime(date, sizeof(date), "%a, %Y-%m-%d", &local) != 0) {
+        lv_label_set_text(ui_date, date);
+    }
+}
 
 /*****************************************************************/
 // sensor chart
@@ -805,55 +840,15 @@ static void __view_event_handler(void* handler_args, esp_event_base_t base, int3
             if( screen == SCREEN_WIFI_CONFIG) {
                 lv_disp_load_scr( ui_screen_wifi);
             }
-        }
-        case VIEW_EVENT_TIME: {
-            ESP_LOGI(TAG, "event: VIEW_EVENT_TIME");
-            bool time_format_24 = true;
-            if( event_data) {
-                time_format_24 = *( bool *)event_data;
-            } 
-            
-            time_t now = 0;
-            struct tm timeinfo = { 0 };
-            char *p_wday_str;
-
-            time(&now);
-            localtime_r(&now, &timeinfo);
-            char buf_h[3];
-            char buf_m[3];
-            char buf[6];
-            int hour = timeinfo.tm_hour;
-
-            if( ! time_format_24 ) {
-                if( hour>=13 && hour<=23) {
-                    hour = hour-12;
-                }
-            } 
-            lv_snprintf(buf_h, sizeof(buf_h), "%02d", hour);
-            lv_label_set_text(ui_hour_dis, buf_h);
-            lv_snprintf(buf_m, sizeof(buf_m), "%02d", timeinfo.tm_min);
-            lv_label_set_text(ui_min_dis, buf_m);
-
-            lv_snprintf(buf, sizeof(buf), "%02d:%02d", hour, timeinfo.tm_min);
-            lv_label_set_text(ui_time2, buf);
-            lv_label_set_text(ui_time3, buf);
-
-            switch (timeinfo.tm_wday)
-            {
-                case 0: p_wday_str="Sunday";break;
-                case 1: p_wday_str="Monday";break;
-                case 2: p_wday_str="Tuesday";break;
-                case 3: p_wday_str="Wednesday";break;
-                case 4: p_wday_str="Thursday";break;
-                case 5: p_wday_str="Friday";break;
-                case 6: p_wday_str="Saturday";break;
-                default: p_wday_str="";break;
-            }
-            char buf1[32];
-            lv_snprintf(buf1, sizeof(buf1), "%s, %02d / %02d / %04d", p_wday_str,  timeinfo.tm_mday, timeinfo.tm_mon+1, timeinfo.tm_year+1900);
-            lv_label_set_text(ui_date, buf1);
             break;
         }
+        case VIEW_EVENT_TIME: {
+            clock_update(event_data == NULL || *(const bool *)event_data);
+            break;
+        }
+        case VIEW_EVENT_WEATHER:
+            indicator_weather_view_update(event_data);
+            break;
 
         case VIEW_EVENT_TIME_CFG_UPDATE: {
             ESP_LOGI(TAG, "event: VIEW_EVENT_TIME_CFG_UPDATE");
@@ -1125,6 +1120,11 @@ static void __view_event_handler(void* handler_args, esp_event_base_t base, int3
 int indicator_view_init(void)
 {
     ui_init();
+    clock_period = lv_label_create(ui_background);
+    lv_obj_align_to(clock_period, ui_date_panel, LV_ALIGN_OUT_RIGHT_MID, 12, 0);
+    lv_obj_set_style_text_font(clock_period, &lv_font_montserrat_16, 0);
+    clock_update(true);
+    indicator_weather_view_init();
 
     wifi_list_event_init();
     sensor_chart_event_init();
