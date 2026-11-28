@@ -10,7 +10,7 @@ Mac 状态发送器需要 Python 3.9 或更新版本。安装 `host/requirements
 python3 host/bridge.py --target 192.168.1.25 --key-file work/v0.3/host-private/mac-link.key
 ```
 
-本地密钥文件应包含 64 个十六进制字符。D1S 编译时的 `CONFIG_STATION_HOST_LINK_KEY` 使用同一密钥。地址、密钥、生成配置和运行记录放在 Git 忽略的 `work/` 下。`--once` 发送一次后退出，便于测试。Mac 每五秒发送一次，D1S 通过首页的 **Mac link** 入口显示 CPU、内存、数据卷使用率及 Codex 状态。
+本地密钥文件应包含 64 个十六进制字符。D1S 编译时的 `CONFIG_STATION_HOST_LINK_KEY` 使用同一密钥。地址、密钥、生成配置和运行记录放在 Git 忽略的 `work/` 下。`--once` 发送一次后退出，便于测试。Mac 每五秒发送一次，从 `0.3.1-dev` 起，D1S 在首页 **Mac mini** 卡片直接显示在线状态、CPU、内存、数据卷使用率及 Codex 状态。
 
 ## Codex 项目状态
 

@@ -83,7 +83,7 @@ static void open_sensor_screen(lv_event_t *event)
     _ui_screen_change(ui_screen_sensor, LV_SCR_LOAD_ANIM_MOVE_LEFT, 200, 0);
 }
 
-void indicator_indoor_view_init(void)
+void indicator_indoor_view_init(lv_obj_t *card)
 {
     const enum sensor_data_type order[] = {
         SENSOR_DATA_TEMP, SENSOR_DATA_HUMIDITY, SENSOR_DATA_CO2, SENSOR_DATA_TVOC,
@@ -102,19 +102,10 @@ void indicator_indoor_view_init(void)
         [SENSOR_DATA_HUMIDITY] = ui_humidity2,
     };
 
-    lv_obj_t *bar = lv_obj_create(ui_background);
-    lv_obj_clear_flag(bar, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_add_flag(bar, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_add_event_cb(bar, open_sensor_screen, LV_EVENT_CLICKED, NULL);
-    lv_obj_set_size(bar, 420, 64);
-    lv_obj_align(bar, LV_ALIGN_TOP_MID, 0, 47);
-    lv_obj_set_style_pad_all(bar, 8, 0);
-    lv_obj_set_style_border_width(bar, 0, 0);
-    lv_obj_set_style_radius(bar, 10, 0);
-    lv_obj_set_style_bg_color(bar, lv_color_hex(0x171B20), 0);
-    lv_obj_set_style_bg_opa(bar, LV_OPA_COVER, 0);
+    lv_obj_add_flag(card, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(card, open_sensor_screen, LV_EVENT_CLICKED, NULL);
 
-    lv_obj_t *heading = home_label(bar, &lv_font_montserrat_12, 0xF1F4F7);
+    lv_obj_t *heading = home_label(card, &lv_font_montserrat_16, 0xF1F4F7);
     lv_label_set_text(heading, "Indoor");
 
     lv_label_set_text(ui_tvoc_title_2, "VOC Index");
@@ -127,13 +118,13 @@ void indicator_indoor_view_init(void)
     for (int i = 0; i < SENSOR_DATA_COUNT; ++i) {
         enum sensor_data_type type = order[i];
         struct measurement_widgets *ui = &widgets[type];
-        lv_obj_t *name = home_label(bar, &lv_font_montserrat_10, 0xB3C5D4);
-        ui->home_value = home_label(bar, &lv_font_montserrat_16, 0xF1F4F7);
+        lv_obj_t *name = home_label(card, &lv_font_montserrat_12, 0xB3C5D4);
+        ui->home_value = home_label(card, &lv_font_montserrat_16, 0xF1F4F7);
         lv_label_set_text(name, names[i]);
-        lv_obj_set_width(name, 101);
-        lv_obj_set_width(ui->home_value, 101);
-        lv_obj_set_pos(name, i * 101, 16);
-        lv_obj_set_pos(ui->home_value, i * 101, 30);
+        lv_obj_set_width(name, 102);
+        lv_obj_set_width(ui->home_value, 102);
+        lv_obj_set_pos(name, i * 102, 21);
+        lv_obj_set_pos(ui->home_value, i * 102, 36);
         lv_obj_set_style_text_align(name, LV_TEXT_ALIGN_CENTER, 0);
         lv_obj_set_style_text_align(ui->home_value, LV_TEXT_ALIGN_CENTER, 0);
 

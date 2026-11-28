@@ -1,11 +1,5 @@
 #include "indicator_host_view.h"
-#include "ui.h"
-#include "ui_helpers.h"
 
-#include <stdio.h>
-
-static lv_obj_t *host_screen;
-static lv_obj_t *home_link;
 static lv_obj_t *host_status_label;
 static lv_obj_t *codex_status_label;
 static lv_obj_t *percentages[3];
@@ -34,56 +28,30 @@ static const char *codex_label(enum host_codex_state state)
     }
 }
 
-static void open_host(lv_event_t *event)
+void indicator_host_view_init(lv_obj_t *card)
 {
-    _ui_screen_change(host_screen, LV_SCR_LOAD_ANIM_MOVE_LEFT, 180, 0);
-}
-
-static void close_host(lv_event_t *event)
-{
-    _ui_screen_change(ui_screen_time, LV_SCR_LOAD_ANIM_MOVE_RIGHT, 180, 0);
-}
-
-void indicator_host_view_init(void)
-{
-    home_link = label_at(ui_background, &lv_font_montserrat_16, 0xF1F4F7, 30, 19);
-    lv_obj_set_ext_click_area(home_link, 7);
-    lv_obj_add_flag(home_link, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_add_event_cb(home_link, open_host, LV_EVENT_CLICKED, NULL);
-
-    host_screen = lv_obj_create(NULL);
-    lv_obj_clear_flag(host_screen, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_set_style_bg_color(host_screen, lv_color_hex(0x101418), 0);
-    lv_obj_set_style_bg_opa(host_screen, LV_OPA_COVER, 0);
-
-    lv_obj_t *back = label_at(host_screen, &lv_font_montserrat_16, 0xB3C5D4, 25, 23);
-    lv_label_set_text(back, LV_SYMBOL_LEFT "  Home");
-    lv_obj_set_ext_click_area(back, 9);
-    lv_obj_add_flag(back, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_add_event_cb(back, close_host, LV_EVENT_CLICKED, NULL);
-
-    lv_obj_t *title = label_at(host_screen, &lv_font_montserrat_32, 0xF1F4F7, 28, 64);
+    lv_obj_t *title = label_at(card, &lv_font_montserrat_16, 0xF1F4F7, 0, 0);
     lv_label_set_text(title, "Mac mini");
-    host_status_label = label_at(host_screen, &lv_font_montserrat_16, 0xB3C5D4, 28, 110);
+    host_status_label = label_at(card, &lv_font_montserrat_14, 0xB3C5D4, 0, 1);
+    lv_obj_align(host_status_label, LV_ALIGN_TOP_RIGHT, 0, 1);
 
     const char *const names[] = {"CPU", "Memory", "Disk"};
     for (int i = 0; i < 3; ++i) {
-        int y = 158 + i * 76;
-        lv_obj_t *name = label_at(host_screen, &lv_font_montserrat_18, 0xF1F4F7, 28, y);
+        int x = i * 140;
+        lv_obj_t *name = label_at(card, &lv_font_montserrat_12, 0xB3C5D4, x, 31);
         lv_label_set_text(name, names[i]);
-        percentages[i] = label_at(host_screen, &lv_font_montserrat_18, 0xF1F4F7, 360, y);
-        lv_obj_set_width(percentages[i], 90);
+        percentages[i] = label_at(card, &lv_font_montserrat_16, 0xF1F4F7, x + 74, 29);
+        lv_obj_set_width(percentages[i], 54);
         lv_obj_set_style_text_align(percentages[i], LV_TEXT_ALIGN_RIGHT, 0);
-        bars[i] = lv_bar_create(host_screen);
-        lv_obj_set_pos(bars[i], 28, y + 32);
-        lv_obj_set_size(bars[i], 422, 8);
+        bars[i] = lv_bar_create(card);
+        lv_obj_set_pos(bars[i], x, 53);
+        lv_obj_set_size(bars[i], 128, 5);
         lv_obj_set_style_bg_color(bars[i], lv_color_hex(0x26343F), LV_PART_MAIN);
+        lv_obj_set_style_bg_opa(bars[i], LV_OPA_COVER, LV_PART_MAIN);
         lv_obj_set_style_bg_color(bars[i], lv_color_hex(0x79C6AA), LV_PART_INDICATOR);
     }
 
-    lv_obj_t *codex = label_at(host_screen, &lv_font_montserrat_20, 0xF1F4F7, 28, 392);
-    lv_label_set_text(codex, "Codex");
-    codex_status_label = label_at(host_screen, &lv_font_montserrat_16, 0xB3C5D4, 28, 426);
+    codex_status_label = label_at(card, &lv_font_montserrat_14, 0xB3C5D4, 0, 69);
     const struct host_status initial = {0};
     indicator_host_view_update(&initial);
 }
@@ -91,25 +59,20 @@ void indicator_host_view_init(void)
 void indicator_host_view_update(const struct host_status *status)
 {
     bool online = status->online;
-    const char *home = "Mac link";
-    if (status->configured) {
-        home = online ? "Mac online" : "Mac offline";
-        if (online && status->codex == HOST_CODEX_APPROVAL) {
-            home = "Codex approval requested";
-        }
-    }
-    lv_label_set_text(home_link, home);
     lv_label_set_text(host_status_label, online ? "Online" :
-                      (status->configured ? "Waiting for Mac" : "Link setup required"));
-    lv_label_set_text(codex_status_label, online ? codex_label(status->codex) : "--");
+                      (status->configured ? "Offline" : "Link setup required"));
+    lv_obj_set_style_text_color(host_status_label, lv_color_hex(online ? 0x79C6AA : 0xB3C5D4), 0);
+    lv_label_set_text_fmt(codex_status_label, "Codex  %s", online ? codex_label(status->codex) : "--");
+    lv_obj_set_style_text_color(codex_status_label,
+        lv_color_hex(online && status->codex == HOST_CODEX_APPROVAL ? 0xF2C779 : 0xB3C5D4), 0);
 
     const uint8_t values[] = {status->cpu, status->memory, status->disk};
     for (int i = 0; i < 3; ++i) {
-        char value[8] = "--";
         if (online) {
-            snprintf(value, sizeof(value), "%u%%", (unsigned)values[i]);
+            lv_label_set_text_fmt(percentages[i], "%u%%", (unsigned)values[i]);
+        } else {
+            lv_label_set_text(percentages[i], "--");
         }
-        lv_label_set_text(percentages[i], value);
         lv_bar_set_value(bars[i], online ? values[i] : 0, LV_ANIM_OFF);
     }
 }

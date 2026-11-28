@@ -5,6 +5,7 @@
 #include "ui_helpers.h"
 #include "indicator_util.h"
 #include "indicator_time.h"
+#include "indicator_home_view.h"
 #include "indicator_weather_view.h"
 #include "indicator_indoor_view.h"
 #include "indicator_host_view.h"
@@ -16,38 +17,13 @@
 
 
 static const char *TAG = "view";
-static lv_obj_t *clock_period;
 
 static void clock_update(bool time_format_24)
 {
     time_t now = time(NULL);
-    struct tm local;
-    if (!indicator_time_display_ready() || localtime_r(&now, &local) == NULL) {
-        lv_label_set_text(ui_hour_dis, "");
-        lv_label_set_text(ui_min_dis, "");
-        lv_label_set_text(ui_time2, "");
-        lv_label_set_text(ui_time3, "");
-        lv_label_set_text(ui_date, "Waiting for time sync");
-        lv_label_set_text(clock_period, "");
-        return;
-    }
-
-    int hour = local.tm_hour;
-    const char *period = "";
-    if (!time_format_24) {
-        period = hour < 12 ? "AM" : "PM";
-        hour = (hour + 11) % 12 + 1;
-    }
-    lv_label_set_text_fmt(ui_hour_dis, "%02d", hour);
-    lv_label_set_text_fmt(ui_min_dis, "%02d", local.tm_min);
-    lv_label_set_text_fmt(ui_time2, "%02d:%02d", hour, local.tm_min);
-    lv_label_set_text_fmt(ui_time3, "%02d:%02d", hour, local.tm_min);
-    lv_label_set_text(clock_period, period);
-
-    char date[32];
-    if (strftime(date, sizeof(date), "%a, %Y-%m-%d", &local) != 0) {
-        lv_label_set_text(ui_date, date);
-    }
+    struct tm local_time;
+    const struct tm *local = indicator_time_display_ready() ? localtime_r(&now, &local_time) : NULL;
+    indicator_home_view_update_clock(local, time_format_24);
 }
 
 /*****************************************************************/
@@ -854,13 +830,6 @@ static void __view_event_handler(void* handler_args, esp_event_base_t base, int3
             break;
         }
 
-        case VIEW_EVENT_CITY: {
-            ESP_LOGI(TAG, "event: VIEW_EVENT_CITY");
-            char *p_data = ( char *)event_data;
-            lv_label_set_text(ui_city, p_data);
-            break;
-        }
-
         case VIEW_EVENT_DISPLAY_CFG: {
             ESP_LOGI(TAG, "event: VIEW_EVENT_DISPLAY_CFG");
             struct view_data_display *p_cfg = ( struct view_data_display *)event_data;
@@ -1035,13 +1004,8 @@ static void __view_event_handler(void* handler_args, esp_event_base_t base, int3
 int indicator_view_init(void)
 {
     ui_init();
-    clock_period = lv_label_create(ui_background);
-    lv_obj_align_to(clock_period, ui_date_panel, LV_ALIGN_OUT_RIGHT_MID, 12, 0);
-    lv_obj_set_style_text_font(clock_period, &lv_font_montserrat_16, 0);
+    indicator_home_view_init();
     clock_update(true);
-    indicator_weather_view_init();
-    indicator_indoor_view_init();
-    indicator_host_view_init();
 
     wifi_list_event_init();
     sensor_chart_event_init();

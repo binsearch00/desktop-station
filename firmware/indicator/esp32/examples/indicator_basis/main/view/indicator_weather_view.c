@@ -1,5 +1,4 @@
 #include "indicator_weather_view.h"
-#include "ui.h"
 
 #include <stdio.h>
 
@@ -69,22 +68,10 @@ void indicator_weather_view_update(const struct weather_view_data *weather)
     }
 }
 
-void indicator_weather_view_init(void)
+void indicator_weather_view_init(lv_obj_t *card)
 {
-    lv_obj_add_flag(ui_location, LV_OBJ_FLAG_HIDDEN);
-    lv_obj_add_flag(ui_location_Icon, LV_OBJ_FLAG_HIDDEN);
-    lv_obj_t *card = lv_obj_create(ui_background);
-    lv_obj_clear_flag(card, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_set_size(card, 420, 120);
-    lv_obj_align(card, LV_ALIGN_BOTTOM_MID, 0, -14);
-    lv_obj_set_style_pad_all(card, 10, 0);
-    lv_obj_set_style_border_width(card, 0, 0);
-    lv_obj_set_style_radius(card, 10, 0);
-    lv_obj_set_style_bg_color(card, lv_color_hex(0x171B20), 0);
-    lv_obj_set_style_bg_opa(card, LV_OPA_COVER, 0);
-
     title_label = weather_label(card, &lv_font_montserrat_16, 0xF1F4F7);
-    lv_obj_set_width(title_label, 400);
+    lv_obj_set_width(title_label, lv_pct(100));
     lv_label_set_long_mode(title_label, LV_LABEL_LONG_DOT);
     status_label = weather_label(card, &lv_font_montserrat_12, 0xB3C5D4);
     lv_obj_set_y(status_label, 21);
@@ -96,8 +83,8 @@ void indicator_weather_view_init(void)
         lv_obj_t *labels[] = {dates[i], temperatures[i], conditions[i]};
         const int rows[] = {43, 60, 83};
         for (int row = 0; row < 3; ++row) {
-            lv_obj_set_width(labels[row], 132);
-            lv_obj_set_pos(labels[row], i * 133, rows[row]);
+            lv_obj_set_width(labels[row], 136);
+            lv_obj_set_pos(labels[row], i * 136, rows[row]);
             lv_obj_set_style_text_align(labels[row], LV_TEXT_ALIGN_CENTER, 0);
         }
     }
