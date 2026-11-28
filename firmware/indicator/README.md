@@ -10,3 +10,5 @@
 ESP32-S3 使用 ESP-IDF `5.1.1`，在相应 `examples` 工程目录执行 `idf.py build`。RP2040 使用 Arduino-Pico `3.9.5`，目标板为 `rp2040:rp2040:seeed_indicator_rp2040`。依赖版本、实机验证和恢复记录见 [V0.0 开发记录](../../docs/v0.0.md)。
 
 V0.1 在 `esp32/examples/indicator_basis` 上增量开发。未改动的 ESP32-S3 基线可从 `v0.0.1` 取得。天气位置和时区配置见 [V0.1 记录](../../docs/v0.1.md)。
+
+V0.2 在同一工程增加室内环境摘要与读数状态，继续接收 RP2040 的原厂串口数据。[V0.2 记录](../../docs/v0.2.md)

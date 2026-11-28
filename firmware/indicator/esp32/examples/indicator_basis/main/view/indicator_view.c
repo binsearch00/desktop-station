@@ -6,6 +6,7 @@
 #include "indicator_util.h"
 #include "indicator_time.h"
 #include "indicator_weather_view.h"
+#include "indicator_indoor_view.h"
 
 #include "esp_wifi.h"
 #include <time.h>
@@ -293,64 +294,9 @@ void sensor_chart_update(sensor_chart_display_t *p_display)
 
 void sensor_chart_event_init(void)
 {
-    int i = 0;
-    struct view_data_sensor_history_data  default_sensor_info;
-
-    default_sensor_info.resolution = 1;
-
-    time_t now = 0;
-    time(&now);
-    time_t time1 = (time_t)(now / 3600) * 3600;
-    time_t time2 = (time_t)(now / 3600 / 24) * 3600 * 24;
-    
-    float min=90;
-    float max=10;
-
-    for(i = 0; i < 24; i++) { 
-        default_sensor_info.data_day[i].data = (float)lv_rand(10, 90);
-        default_sensor_info.data_day[i].timestamp = time1 + i *3600;
-        default_sensor_info.data_day[i].valid = true;
-        
-        if( min > default_sensor_info.data_day[i].data) {
-            min = default_sensor_info.data_day[i].data;
-        }
-        if( max < default_sensor_info.data_day[i].data) {
-            max = default_sensor_info.data_day[i].data;
-        }
-    }
-    default_sensor_info.day_max = max;
-    default_sensor_info.day_min = min;
-
-
-    min=90;
-    max=10;
-
-    for(i = 0; i < 7; i++) { 
-        default_sensor_info.data_week[i].max = (float)lv_rand(60, 90);
-        default_sensor_info.data_week[i].min = (float)lv_rand(10, 40);
-        default_sensor_info.data_week[i].timestamp =  time2 + i * 3600 * 24;;
-        default_sensor_info.data_week[i].valid = true;
-
-        if( min > default_sensor_info.data_week[i].min) {
-            min = default_sensor_info.data_week[i].min;
-        }
-        if( max < default_sensor_info.data_week[i].max) {
-            max = default_sensor_info.data_week[i].max;
-        }
-    }
-    default_sensor_info.week_max = max;
-    default_sensor_info.week_min = min;
-
-    sensor_chart_display_t default_chart = {
-        .color = lv_palette_main(LV_PALETTE_GREEN),
-        .p_info = &default_sensor_info,
-    };
-    strcpy(default_chart.name, "TEST");
-    strcpy(default_chart.units, "%%");
-
-    
-
-    sensor_chart_update( &default_chart);
+    lv_chart_set_all_value(ui_sensor_chart_day, ui_sensor_chart_day_series, LV_CHART_POINT_NONE);
+    lv_chart_set_all_value(ui_sensor_chart_week, ui_sensor_chart_week_series_low, LV_CHART_POINT_NONE);
+    lv_chart_set_all_value(ui_sensor_chart_week, ui_sensor_chart_week_series_hight, LV_CHART_POINT_NONE);
 
     lv_obj_add_event_cb(ui_sensor_chart_day, event_chart_day_cb, LV_EVENT_ALL, NULL);
     lv_obj_add_event_cb(ui_sensor_chart_week, event_chart_week_cb, LV_EVENT_ALL, NULL);
@@ -1014,44 +960,9 @@ static void __view_event_handler(void* handler_args, esp_event_base_t base, int3
             break;
         }
 
-        case VIEW_EVENT_SENSOR_DATA: {
-            ESP_LOGI(TAG, "event: VIEW_EVENT_SENSOR_DATA");
-            
-            struct view_data_sensor_data  *p_data = (struct view_data_sensor_data *) event_data;
-            char data_buf[32];
-
-            memset(data_buf, 0, sizeof(data_buf));
-            switch (p_data->sensor_type)
-            {
-                case SENSOR_DATA_CO2: {
-                    snprintf(data_buf, sizeof(data_buf), "%d", (int)p_data->vaule);
-                    ESP_LOGI(TAG, "update co2:%s", data_buf);
-                    lv_label_set_text(ui_co2_data, data_buf);
-                    break;
-                }
-                case SENSOR_DATA_TVOC: {
-                    snprintf(data_buf, sizeof(data_buf), "%d", (int)p_data->vaule);
-                    ESP_LOGI(TAG, "update tvoc:%s", data_buf);
-                    lv_label_set_text(ui_tvoc_data, data_buf);
-                    break;
-                }           
-                case SENSOR_DATA_TEMP: {
-                    snprintf(data_buf, sizeof(data_buf), "%.1f", p_data->vaule);
-                    ESP_LOGI(TAG, "update temp:%s", data_buf);
-                    lv_label_set_text(ui_temp_data_2, data_buf);
-                    break;
-                }
-                case SENSOR_DATA_HUMIDITY: {
-                    snprintf(data_buf, sizeof(data_buf), "%d",(int) p_data->vaule);
-                    ESP_LOGI(TAG, "update humidity:%s", data_buf);
-                    lv_label_set_text(ui_humidity_data_2, data_buf);
-                    break;
-                }
-            default:
-                break;
-            }
+        case VIEW_EVENT_SENSOR_DATA:
+            indicator_indoor_view_update(event_data);
             break;
-        }
         case VIEW_EVENT_SENSOR_DATA_HISTORY: {
             ESP_LOGI(TAG, "event: VIEW_EVENT_SENSOR_DATA_HISTORY");
             struct view_data_sensor_history_data  *p_data = (struct view_data_sensor_history_data *) event_data;
@@ -1068,7 +979,7 @@ static void __view_event_handler(void* handler_args, esp_event_base_t base, int3
                 case SENSOR_DATA_TVOC: {
                     sensor_chart.color = lv_color_hex(0xE06D3D);
                     sensor_chart.p_info = p_data;
-                    strcpy(sensor_chart.name, "tVOC");
+                    strcpy(sensor_chart.name, "VOC Index");
                     break;
                 }           
                 case SENSOR_DATA_TEMP: {
@@ -1125,6 +1036,7 @@ int indicator_view_init(void)
     lv_obj_set_style_text_font(clock_period, &lv_font_montserrat_16, 0);
     clock_update(true);
     indicator_weather_view_init();
+    indicator_indoor_view_init();
 
     wifi_list_event_init();
     sensor_chart_event_init();

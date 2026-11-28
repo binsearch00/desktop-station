@@ -2,6 +2,7 @@
 #define VIEW_DATA_H
 
 #include "config.h"
+#include "indoor_sensor.h"
 #include <time.h>
 
 #ifdef __cplusplus
@@ -90,19 +91,6 @@ struct sensor_data_minmax
     bool    valid;
 };
 
-enum sensor_data_type{
-    SENSOR_DATA_CO2,
-    SENSOR_DATA_TVOC,
-    SENSOR_DATA_TEMP,
-    SENSOR_DATA_HUMIDITY,
-};
-
-struct view_data_sensor_data
-{
-    enum sensor_data_type sensor_type;
-    float  vaule;
-};
-
 struct view_data_sensor_history_data
 {
     enum sensor_data_type sensor_type;
@@ -125,7 +113,7 @@ enum {
     VIEW_EVENT_WIFI_ST,   //view_data_wifi_st_t
     VIEW_EVENT_CITY,      // char city[32], max display 24 char
 
-    VIEW_EVENT_SENSOR_DATA, // struct view_data_sensor_data
+    VIEW_EVENT_SENSOR_DATA, // struct indoor_sample
 
     VIEW_EVENT_SENSOR_TEMP,  
     VIEW_EVENT_SENSOR_HUMIDITY,

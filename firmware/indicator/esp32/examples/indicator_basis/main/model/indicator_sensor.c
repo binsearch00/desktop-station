@@ -7,7 +7,6 @@
 #include "time.h"
 
 #define SENSOR_HISTORY_DATA_DEBUG  0
-#define SENSOR_COMM_DEBUG    0
 
 
 #define ESP32_RP2040_TXD (19)
@@ -20,9 +19,6 @@
 #define ESP32_RP2040_COMM_TASK_STACK_SIZE    (1024*4)
 #define BUF_SIZE (512)
 
-uint8_t buf[BUF_SIZE];   //recv 
-uint8_t data[BUF_SIZE];  //decode
-
 enum  pkt_type {
 
     PKT_TYPE_CMD_COLLECT_INTERVAL = 0xA0, //uin32_t 
@@ -30,17 +26,6 @@ enum  pkt_type {
     PKT_TYPE_CMD_BEEP_OFF = 0xA2,
     PKT_TYPE_CMD_SHUTDOWN = 0xA3, //uin32_t 
     PKT_TYPE_CMD_POWER_ON = 0xA4,
-
-    PKT_TYPE_SENSOR_SCD41_TEMP  = 0xB0, // float
-    PKT_TYPE_SENSOR_SCD41_HUMIDITY = 0xB1, // float
-    PKT_TYPE_SENSOR_SCD41_CO2 = 0xB2, // float
-
-    PKT_TYPE_SENSOR_SHT41_TEMP = 0xB3, // float
-    PKT_TYPE_SENSOR_SHT41_HUMIDITY = 0xB4, // float
-
-    PKT_TYPE_SENSOR_TVOC_INDEX = 0xB5, // float
-
-    //todo
 };
 
 
@@ -598,75 +583,39 @@ static void __sensor_present_data_update(struct sensor_present_data *p_data, flo
     xSemaphoreGive(__g_data_mutex);
 }
 
-static int __data_parse_handle(uint8_t *p_data, ssize_t len)
+static void publish_indoor_sample(struct indoor_sample *sample)
 {
-    uint8_t pkt_type = p_data[0];
-    switch ( pkt_type)
-    {
-        case PKT_TYPE_SENSOR_SCD41_CO2: {
-            struct view_data_sensor_data data;
-            if( len < (sizeof(data.vaule) +1)) {
-                break;
-            }
-    
-            data.sensor_type = SENSOR_DATA_CO2;
-            memcpy(&data.vaule, &p_data[1], sizeof(data.vaule));
-            __sensor_present_data_update(&__g_sensor_present_data.co2, data.vaule);
-
-            esp_event_post_to(view_event_handle, VIEW_EVENT_BASE, VIEW_EVENT_SENSOR_DATA, \
-                           &data, sizeof(struct view_data_sensor_data ), portMAX_DELAY);
-            break; 
-        } 
-        
-        case PKT_TYPE_SENSOR_SHT41_TEMP: {
-            struct view_data_sensor_data data;
-            if( len < (sizeof(data.vaule) +1)) {
-                break;
-            }
-    
-            data.sensor_type = SENSOR_DATA_TEMP;
-            memcpy(&data.vaule, &p_data[1], sizeof(data.vaule));
-            __sensor_present_data_update(&__g_sensor_present_data.temp, data.vaule);
-
-            esp_event_post_to(view_event_handle, VIEW_EVENT_BASE, VIEW_EVENT_SENSOR_DATA, \
-                           &data, sizeof(struct view_data_sensor_data ), portMAX_DELAY);
-            break;
-        } 
-
-        case PKT_TYPE_SENSOR_SHT41_HUMIDITY: {
-            struct view_data_sensor_data data;
-            if( len < (sizeof(data.vaule) +1)) {
-                break;
-            }
-        
-            data.sensor_type = SENSOR_DATA_HUMIDITY;
-            memcpy(&data.vaule, &p_data[1], sizeof(data.vaule));
-            __sensor_present_data_update(&__g_sensor_present_data.humidity, data.vaule);
-
-            esp_event_post_to(view_event_handle, VIEW_EVENT_BASE, VIEW_EVENT_SENSOR_DATA, \
-                           &data, sizeof(struct view_data_sensor_data ), portMAX_DELAY);
-            break;
-        } 
-
-        case PKT_TYPE_SENSOR_TVOC_INDEX: {
-            struct view_data_sensor_data data;
-            if( len < (sizeof(data.vaule) +1)) {
-                break;
-            }
-    
-            data.sensor_type = SENSOR_DATA_TVOC;
-            memcpy(&data.vaule, &p_data[1], sizeof(data.vaule));
-            __sensor_present_data_update(&__g_sensor_present_data.tvoc, data.vaule);
-
-            esp_event_post_to(view_event_handle, VIEW_EVENT_BASE, VIEW_EVENT_SENSOR_DATA, \
-                           &data, sizeof(struct view_data_sensor_data ), portMAX_DELAY);
-            break; 
-        } 
-
-        default:
-            break;
+    static struct sensor_present_data *const history[SENSOR_DATA_COUNT] = {
+        [SENSOR_DATA_CO2] = &__g_sensor_present_data.co2,
+        [SENSOR_DATA_TVOC] = &__g_sensor_present_data.tvoc,
+        [SENSOR_DATA_TEMP] = &__g_sensor_present_data.temp,
+        [SENSOR_DATA_HUMIDITY] = &__g_sensor_present_data.humidity,
+    };
+    static const char *const names[SENSOR_DATA_COUNT] = {
+        [SENSOR_DATA_CO2] = "co2_ppm",
+        [SENSOR_DATA_TVOC] = "voc_index",
+        [SENSOR_DATA_TEMP] = "temperature_c",
+        [SENSOR_DATA_HUMIDITY] = "humidity_rh",
+    };
+    static int64_t last_log_us[SENSOR_DATA_COUNT];
+    static enum indoor_reading_state last_state[SENSOR_DATA_COUNT];
+    sample->received_us = esp_timer_get_time();
+    enum indoor_reading_state state = indoor_sample_state(sample, sample->received_us);
+    if (state == INDOOR_LIVE) {
+        __sensor_present_data_update(history[sample->type], sample->value);
     }
-
+    if (last_state[sample->type] != state ||
+        sample->received_us - last_log_us[sample->type] >= 60LL * 1000000) {
+        if (state == INDOOR_WARMING) {
+            ESP_LOGI(TAG, "Indoor sample: voc_index warming up");
+        } else {
+            ESP_LOGI(TAG, "Indoor sample: %s=%.1f", names[sample->type], sample->value);
+        }
+        last_state[sample->type] = state;
+        last_log_us[sample->type] = sample->received_us;
+    }
+    esp_event_post_to(view_event_handle, VIEW_EVENT_BASE, VIEW_EVENT_SENSOR_DATA,
+                      sample, sizeof(*sample), portMAX_DELAY);
 }
 
 static int __cmd_send(uint8_t cmd, void *p_data, uint8_t len)
@@ -687,13 +636,6 @@ static int __cmd_send(uint8_t cmd, void *p_data, uint8_t len)
         index += len;
     }
     cobs_encode_result ret = cobs_encode(buf, sizeof(buf),  data, index);
-#if 1//SENSOR_COMM_DEBUG
-    ESP_LOGI(TAG, "encode status:%d, len:%d",  ret.status,  ret.out_len);
-    for(int i=0; i < ret.out_len; i++ ) {
-        printf( "0x%x ", buf[i] );
-    }
-    printf("\r\n");
-#endif
 
     if( ret.status == COBS_ENCODE_OK ) {
         return uart_write_bytes(ESP32_COMM_PORT_NUM,  buf, ret.out_len+1);
@@ -718,50 +660,15 @@ static void esp32_rp2040_comm_task(void *arg)
     ESP_ERROR_CHECK(uart_set_pin(ESP32_COMM_PORT_NUM, ESP32_RP2040_TXD, ESP32_RP2040_RXD, ESP32_RP2040_RTS, ESP32_RP2040_CTS));
 
     __cmd_send(PKT_TYPE_CMD_POWER_ON, NULL, 0);
-    cobs_decode_result ret;
-    
-    while (1) {
-        int len = uart_read_bytes(ESP32_COMM_PORT_NUM, buf, (BUF_SIZE - 1), 1 / portTICK_PERIOD_MS);
-#if SENSOR_COMM_DEBUG
-        ESP_LOGI(TAG, "len:%d",  len);
-#endif 
-        int index  = 0;
-        uint8_t *p_buf_start =  buf;
-        uint8_t *p_buf_end = buf;
-        if( len > 0 ) {
-
-#if SENSOR_COMM_DEBUG
-            printf("recv:  ");
-            for(int i=0; i < len; i++ ) {
-                printf( "0x%x ", buf[i] );
-            }
-            printf("\r\n");
-#endif 
-            while ( p_buf_start < (buf + len)) {
-                uint8_t *p_buf_end = p_buf_start;
-                while( p_buf_end < (buf + len) ) {
-                    if( *p_buf_end == 0x00) {
-                        break;
-                    }
-                    p_buf_end++;
-                }
-                // decode buf 
-                memset(data, 0, sizeof(data));
-                ret = cobs_decode(data, sizeof(data),  p_buf_start, p_buf_end - p_buf_start);
-
-#if SENSOR_COMM_DEBUG
-                ESP_LOGI(TAG, "decode status:%d, len:%d, type:0x%x  ",  ret.status,  ret.out_len, data[0]);
-                printf("decode: ");
-                for(int i=0; i < ret.out_len; i++ ) {
-                    printf( "0x%x ", data[i] );
-                }
-                printf("\r\n");
-#endif 
-                if( ret.out_len > 1  &&  ret.status == COBS_DECODE_OK ) { //todo  ret.status
-                    __data_parse_handle((uint8_t *)data, ret.out_len);
-                }
-
-                p_buf_start = p_buf_end + 1; // next message
+    static uint8_t uart_chunk[BUF_SIZE];
+    struct indoor_stream stream = {0};
+    while (true) {
+        int length = uart_read_bytes(ESP32_COMM_PORT_NUM, uart_chunk, sizeof(uart_chunk),
+                                     pdMS_TO_TICKS(50));
+        for (int i = 0; i < length; ++i) {
+            struct indoor_sample sample;
+            if (indoor_stream_push(&stream, uart_chunk[i], &sample)) {
+                publish_indoor_sample(&sample);
             }
         }
     }
