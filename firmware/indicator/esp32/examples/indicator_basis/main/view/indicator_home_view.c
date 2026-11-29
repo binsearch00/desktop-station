@@ -1,4 +1,5 @@
 #include "indicator_home_view.h"
+#include "indicator_history_view.h"
 #include "indicator_host_view.h"
 #include "indicator_indoor_view.h"
 #include "indicator_outdoor_view.h"
@@ -47,7 +48,9 @@ void indicator_home_view_init(void)
 
     indicator_weather_view_init(home_card(cards, 100));
     indicator_indoor_view_init(home_card(cards, 80));
-    indicator_outdoor_view_init(home_card(cards, 48));
+    lv_obj_t *outdoor = home_card(cards, 48);
+    indicator_outdoor_view_init(outdoor);
+    indicator_history_view_init(ui_screen_time, outdoor);
     indicator_host_view_init(home_card(cards, 148));
 }
 

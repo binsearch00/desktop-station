@@ -41,7 +41,10 @@ void indicator_outdoor_view_init(lv_obj_t *card)
     temperature_label = label_at(card, &lv_font_montserrat_18, 0xF1F4F7, 107, 0);
     humidity_label = label_at(card, &lv_font_montserrat_18, 0xF1F4F7, 202, 0);
     status_label = label_at(card, &lv_font_montserrat_12, 0xB3C5D4, 0, 4);
-    lv_obj_align(status_label, LV_ALIGN_TOP_RIGHT, 0, 4);
+    lv_obj_align(status_label, LV_ALIGN_TOP_RIGHT, -18, 4);
+    lv_obj_t *history_link = label_at(card, &lv_font_montserrat_12, 0xB3C5D4, 0, 4);
+    lv_label_set_text(history_link, LV_SYMBOL_RIGHT);
+    lv_obj_align(history_link, LV_ALIGN_TOP_RIGHT, 0, 4);
     show_unavailable("Waiting for BLE");
     lv_timer_create(expire_readings, 1000, NULL);
 }

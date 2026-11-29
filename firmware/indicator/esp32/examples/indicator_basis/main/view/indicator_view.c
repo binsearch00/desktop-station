@@ -6,6 +6,7 @@
 #include "indicator_util.h"
 #include "indicator_time.h"
 #include "indicator_home_view.h"
+#include "indicator_history_view.h"
 #include "indicator_weather_view.h"
 #include "indicator_indoor_view.h"
 #include "indicator_host_view.h"
@@ -774,6 +775,7 @@ static void __view_event_handler(void* handler_args, esp_event_base_t base, int3
             indicator_weather_view_update(event_data);
             break;
         case VIEW_EVENT_OUTDOOR_SAMPLE:
+            indicator_history_view_record_outdoor(event_data);
             indicator_outdoor_view_update(event_data);
             break;
         case VIEW_EVENT_HOST_STATUS:
@@ -938,6 +940,7 @@ static void __view_event_handler(void* handler_args, esp_event_base_t base, int3
         }
 
         case VIEW_EVENT_SENSOR_DATA:
+            indicator_history_view_record_indoor(event_data);
             indicator_indoor_view_update(event_data);
             break;
         case VIEW_EVENT_SENSOR_DATA_HISTORY: {
