@@ -5,7 +5,8 @@
 
 namespace {
 constexpr uint8_t kSensorAddress = 0x44;
-constexpr unsigned long kSampleIntervalMs = 5000;
+constexpr unsigned long kSampleIntervalMs = 10000;
+constexpr unsigned long kAdvertisingWindowMs = 2500;
 constexpr uint8_t kProtocolVersion = 1;
 // BLE Service Data sends UUID e05e9d91-b93d-46b4-8b08-997351e39185 least-significant byte first.
 constexpr uint8_t kServiceUuid[] = {
@@ -45,6 +46,7 @@ void setup() {
 }
 
 void loop() {
+  const unsigned long cycleStarted = millis();
   auto& advertising = Bluefruit.Advertising;
   if (bleReady && advertising.isRunning() && !advertising.stop()) {
     report("BLE stop failed: ", 1);
@@ -80,6 +82,12 @@ void loop() {
       sent = advertising.addFlags(BLE_GAP_ADV_FLAGS_LE_ONLY_GENERAL_DISC_MODE) &&
              advertising.addData(BLE_GAP_AD_TYPE_SERVICE_DATA_128BIT_UUID, data, sizeof(data)) &&
              advertising.start(0);
+      if (sent) {
+        delay(kAdvertisingWindowMs);
+        if (!advertising.stop()) {
+          report("BLE stop failed: ", 1);
+        }
+      }
     }
 
     if (Serial) {
@@ -93,5 +101,8 @@ void loop() {
       Serial.println(sent ? "ok" : "error");
     }
   }
-  delay(kSampleIntervalMs);
+  const unsigned long elapsed = millis() - cycleStarted;
+  if (elapsed < kSampleIntervalMs) {
+    delay(kSampleIntervalMs - elapsed);
+  }
 }
