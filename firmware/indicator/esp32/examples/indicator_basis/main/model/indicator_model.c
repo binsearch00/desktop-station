@@ -1,4 +1,5 @@
 #include "indicator_model.h"
+#include "indicator_history.h"
 #include "indicator_storage.h"
 #include "indicator_wifi.h"
 #include "indicator_display.h"
@@ -12,6 +13,7 @@
 int indicator_model_init(void)
 {
     indicator_storage_init();
+    indicator_history_restore();
     indicator_outdoor_ble_init();
     indicator_sensor_init();
     indicator_wifi_init();

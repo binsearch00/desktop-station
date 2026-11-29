@@ -1,8 +1,9 @@
 #include "indicator_history_view.h"
 
-#include "environment_history.h"
+#include "indicator_history.h"
 #include "esp_timer.h"
 #include <math.h>
+#include <time.h>
 
 #define COLOR_BACKGROUND 0x101418
 #define COLOR_PANEL 0x191F26
@@ -18,7 +19,6 @@ struct trend_chart {
     lv_chart_series_t *series[2];
 };
 
-static struct environment_history history;
 static struct trend_chart temperature;
 static struct trend_chart humidity;
 static lv_obj_t *home_screen;
@@ -71,13 +71,13 @@ static void make_chart(struct trend_chart *trend, const char *title, lv_coord_t 
 }
 
 static bool update_chart(struct trend_chart *trend, enum environment_history_series first_series,
-                         int64_t now_us)
+                         int64_t now_us, int64_t epoch)
 {
     int low = INT16_MAX;
     int high = INT16_MIN;
     int16_t values[ENVIRONMENT_HISTORY_MINUTES];
     for (int s = 0; s < 2; ++s) {
-        environment_history_read(&history, first_series + s, now_us, values);
+        indicator_history_read(first_series + s, now_us, epoch, values);
         lv_coord_t *points = lv_chart_get_y_array(trend->chart, trend->series[s]);
         for (int i = 0; i < ENVIRONMENT_HISTORY_MINUTES; ++i) {
             if (values[i] == ENVIRONMENT_HISTORY_MISSING) {
@@ -113,8 +113,9 @@ static void refresh_history(lv_timer_t *timer)
         return;
     }
     int64_t now_us = esp_timer_get_time();
-    bool have_temperature = update_chart(&temperature, HISTORY_INDOOR_TEMP, now_us);
-    bool have_humidity = update_chart(&humidity, HISTORY_INDOOR_HUMIDITY, now_us);
+    int64_t epoch = time(NULL);
+    bool have_temperature = update_chart(&temperature, HISTORY_INDOOR_TEMP, now_us, epoch);
+    bool have_humidity = update_chart(&humidity, HISTORY_INDOOR_HUMIDITY, now_us, epoch);
     if (have_temperature || have_humidity) {
         lv_obj_add_flag(empty_label, LV_OBJ_FLAG_HIDDEN);
     } else {
@@ -173,21 +174,4 @@ void indicator_history_view_init(lv_obj_t *home, lv_obj_t *outdoor_card)
     home_screen = home;
     lv_obj_add_flag(outdoor_card, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_event_cb(outdoor_card, open_history, LV_EVENT_CLICKED, NULL);
-}
-
-void indicator_history_view_record_indoor(const struct indoor_sample *sample)
-{
-    if (sample->type == SENSOR_DATA_TEMP || sample->type == SENSOR_DATA_HUMIDITY) {
-        enum environment_history_series series = sample->type == SENSOR_DATA_TEMP ?
-                                                HISTORY_INDOOR_TEMP : HISTORY_INDOOR_HUMIDITY;
-        environment_history_record(&history, series, sample->received_us, lroundf(sample->value * 10));
-    }
-}
-
-void indicator_history_view_record_outdoor(const struct outdoor_sample *sample)
-{
-    environment_history_record(&history, HISTORY_OUTDOOR_TEMP, sample->received_us,
-                               lroundf(sample->temperature_centi_c / 10.0f));
-    environment_history_record(&history, HISTORY_OUTDOOR_HUMIDITY, sample->received_us,
-                               lroundf(sample->humidity_centi_rh / 10.0f));
 }

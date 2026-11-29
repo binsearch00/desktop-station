@@ -1,6 +1,7 @@
 #ifndef STATION_ENVIRONMENT_HISTORY_H
 #define STATION_ENVIRONMENT_HISTORY_H
 
+#include <stdbool.h>
 #include <stdint.h>
 
 #define ENVIRONMENT_HISTORY_MINUTES 60
@@ -24,11 +25,25 @@ struct environment_history {
     struct environment_history_slot slots[ENVIRONMENT_HISTORY_MINUTES];
 };
 
+struct environment_history_snapshot {
+    int64_t end_epoch;
+    uint32_t version;
+    uint32_t reserved;
+    int16_t tenths[HISTORY_SERIES_COUNT][ENVIRONMENT_HISTORY_MINUTES];
+};
+
 // Timestamps are monotonic microseconds since boot. Each series keeps its own last sample per minute.
 void environment_history_record(struct environment_history *history, enum environment_history_series series,
                                 int64_t received_us, int16_t tenths);
-// Output is oldest first, including the current minute at the end.
-void environment_history_read(const struct environment_history *history, enum environment_history_series series,
-                              int64_t now_us, int16_t values[ENVIRONMENT_HISTORY_MINUTES]);
+bool environment_history_snapshot_valid(const struct environment_history_snapshot *snapshot);
+// Output is oldest first. A valid wall clock lets saved history fill minutes before this boot.
+void environment_history_read(const struct environment_history *history,
+                              const struct environment_history_snapshot *saved,
+                              enum environment_history_series series, int64_t now_us, int64_t epoch,
+                              int16_t values[ENVIRONMENT_HISTORY_MINUTES]);
+bool environment_history_make_snapshot(const struct environment_history *history,
+                                       const struct environment_history_snapshot *saved,
+                                       int64_t now_us, int64_t epoch,
+                                       struct environment_history_snapshot *snapshot);
 
 #endif

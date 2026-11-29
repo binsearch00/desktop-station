@@ -8,6 +8,7 @@
 #include "esp_event_base.h"
 
 #include "indicator_model.h"
+#include "indicator_history.h"
 #include "indicator_view.h"
 //#include "indicator_controller.h"
 
@@ -56,6 +57,7 @@ void app_main(void)
 
     static char buffer[128];    /* Make sure buffer is enough for `sprintf` */
     while (1) {
+        indicator_history_checkpoint();
         // sprintf(buffer, "   Biggest /     Free /    Total\n"
         //         "\t  DRAM : [%8d / %8d / %8d]\n"
         //         "\t PSRAM : [%8d / %8d / %8d]",

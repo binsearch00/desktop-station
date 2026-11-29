@@ -1,0 +1,101 @@
+#include "indicator_history.h"
+
+#include "esp_timer.h"
+#include "indicator_storage.h"
+#include "nvs.h"
+#include <math.h>
+#include <time.h>
+
+#define HISTORY_KEY "env-trend-v1"
+#define CHECKPOINT_INTERVAL_US (10LL * 60 * 1000000)
+
+static const char *TAG = "env-history";
+static portMUX_TYPE history_lock = portMUX_INITIALIZER_UNLOCKED;
+static struct environment_history history;
+static struct environment_history_snapshot saved;
+static uint32_t history_revision;
+
+// Restore and checkpoint both run on app_main. The UI never touches this buffer or performs Flash I/O.
+static struct environment_history_snapshot staging;
+
+void indicator_history_restore(void)
+{
+    size_t length = sizeof(staging);
+    esp_err_t result = indicator_storage_read(HISTORY_KEY, &staging, &length);
+    if (result == ESP_ERR_NVS_NOT_FOUND) {
+        return;
+    }
+    if (result != ESP_OK || length != sizeof(staging) || !environment_history_snapshot_valid(&staging)) {
+        ESP_LOGW(TAG, "History snapshot ignored: %s", result == ESP_OK ? "invalid format" : esp_err_to_name(result));
+        return;
+    }
+    portENTER_CRITICAL(&history_lock);
+    saved = staging;
+    portEXIT_CRITICAL(&history_lock);
+    ESP_LOGI(TAG, "History snapshot loaded; wall clock required to align it");
+}
+
+void indicator_history_record_indoor(const struct indoor_sample *sample)
+{
+    if (sample->type != SENSOR_DATA_TEMP && sample->type != SENSOR_DATA_HUMIDITY) {
+        return;
+    }
+    enum environment_history_series series = sample->type == SENSOR_DATA_TEMP ?
+                                            HISTORY_INDOOR_TEMP : HISTORY_INDOOR_HUMIDITY;
+    int16_t value = lroundf(sample->value * 10);
+    portENTER_CRITICAL(&history_lock);
+    environment_history_record(&history, series, sample->received_us, value);
+    ++history_revision;
+    portEXIT_CRITICAL(&history_lock);
+}
+
+void indicator_history_record_outdoor(const struct outdoor_sample *sample)
+{
+    int16_t temperature = lroundf(sample->temperature_centi_c / 10.0f);
+    int16_t humidity = lroundf(sample->humidity_centi_rh / 10.0f);
+    portENTER_CRITICAL(&history_lock);
+    environment_history_record(&history, HISTORY_OUTDOOR_TEMP, sample->received_us, temperature);
+    environment_history_record(&history, HISTORY_OUTDOOR_HUMIDITY, sample->received_us, humidity);
+    ++history_revision;
+    portEXIT_CRITICAL(&history_lock);
+}
+
+void indicator_history_read(enum environment_history_series series, int64_t now_us, int64_t epoch,
+                            int16_t values[ENVIRONMENT_HISTORY_MINUTES])
+{
+    portENTER_CRITICAL(&history_lock);
+    environment_history_read(&history, &saved, series, now_us, epoch, values);
+    portEXIT_CRITICAL(&history_lock);
+}
+
+void indicator_history_checkpoint(void)
+{
+    static int64_t attempted_us;
+    static uint32_t committed_revision;
+    int64_t now_us = esp_timer_get_time();
+    if (now_us - attempted_us < CHECKPOINT_INTERVAL_US) {
+        return;
+    }
+
+    int64_t epoch = time(NULL);
+    portENTER_CRITICAL(&history_lock);
+    uint32_t snapshot_revision = history_revision;
+    bool ready = snapshot_revision != committed_revision &&
+                 environment_history_make_snapshot(&history, &saved, now_us, epoch, &staging);
+    portEXIT_CRITICAL(&history_lock);
+    if (!ready) {
+        return;
+    }
+
+    attempted_us = now_us;
+    esp_err_t result = indicator_storage_write(HISTORY_KEY, &staging, sizeof(staging));
+    if (result != ESP_OK) {
+        ESP_LOGW(TAG, "History snapshot write failed: %s", esp_err_to_name(result));
+        return;
+    }
+    portENTER_CRITICAL(&history_lock);
+    saved = staging;
+    portEXIT_CRITICAL(&history_lock);
+    committed_revision = snapshot_revision;
+    ESP_LOGI(TAG, "History snapshot saved");
+}
