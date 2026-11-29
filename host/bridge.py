@@ -7,18 +7,25 @@ import ipaddress
 from pathlib import Path
 import socket
 import struct
+import threading
 import time
 
 import psutil
 
 from codex_status import summarize
+from codex_quota import QuotaPoller
 
 PORT = 44831
 FORMAT = struct.Struct("!4sQ4B")
+QUOTA_FORMAT = struct.Struct("!BIBI")
 
 
-def pack_status(key, timestamp_ms, cpu, memory, disk, codex):
-    payload = FORMAT.pack(b"DSH1", timestamp_ms, cpu, memory, disk, codex)
+def pack_status(key, timestamp_ms, cpu, memory, disk, codex, quota=None):
+    version = b"DSH1" if quota is None else b"DSH2"
+    payload = FORMAT.pack(version, timestamp_ms, cpu, memory, disk, codex)
+    if quota is not None:
+        short, weekly = (window if window is not None else (255, 0) for window in quota)
+        payload += QUOTA_FORMAT.pack(*short, *weekly)
     return payload + hmac.digest(key, payload, hashlib.sha256)
 
 
@@ -37,6 +44,7 @@ def main():
     parser.add_argument("--target", required=True, type=ipaddress.IPv4Address)
     parser.add_argument("--key-file", required=True, type=Path)
     parser.add_argument("--once", action="store_true", help="Send one measurement and exit")
+    parser.add_argument("--codex-command", type=Path, help="Read quota using this Codex executable")
     args = parser.parse_args()
     if args.target.is_global or args.target.is_multicast or args.target.is_unspecified:
         parser.error("target must be a non-global unicast LAN IPv4 address")
@@ -47,11 +55,20 @@ def main():
     if len(key) != 32:
         parser.error("key file must contain 32 bytes represented as hex")
 
+    quota = None
+    if args.codex_command:
+        quota = QuotaPoller(args.codex_command.resolve())
+        if args.once:
+            quota.refresh()
+        else:
+            threading.Thread(target=quota.poll, daemon=True).start()
+
     psutil.cpu_percent(interval=0.2)
     target = (str(args.target), PORT)
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as transport:
         while True:
-            packet = pack_status(key, time.time_ns() // 1000000, *measure(), summarize())
+            packet = pack_status(key, time.time_ns() // 1000000, *measure(), summarize(),
+                                 quota.current() if quota else None)
             try:
                 transport.sendto(packet, target)
             except OSError as error:

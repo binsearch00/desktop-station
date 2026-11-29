@@ -1,9 +1,18 @@
 #include "indicator_host_view.h"
 
+#include <time.h>
+
+struct quota_labels {
+    lv_obj_t *amount;
+    lv_obj_t *reset;
+};
+
 static lv_obj_t *host_status_label;
 static lv_obj_t *codex_status_label;
 static lv_obj_t *percentages[3];
 static lv_obj_t *bars[3];
+static struct quota_labels five_hour;
+static struct quota_labels weekly;
 
 static lv_obj_t *label_at(lv_obj_t *parent, const lv_font_t *font, uint32_t color, int x, int y)
 {
@@ -25,6 +34,35 @@ static const char *codex_label(enum host_codex_state state)
         case HOST_CODEX_INTERRUPTED: return "Interrupted";
         case HOST_CODEX_TOOL_ERROR:  return "Tool error";
         default:                     return "--";
+    }
+}
+
+static struct quota_labels quota_labels_at(lv_obj_t *card, int x)
+{
+    return (struct quota_labels){
+        .amount = label_at(card, &lv_font_montserrat_14, 0xF1F4F7, x, 90),
+        .reset = label_at(card, &lv_font_montserrat_12, 0xB3C5D4, x, 109),
+    };
+}
+
+static void update_quota(const struct quota_labels *labels, const char *name,
+                         const struct host_quota_window *window, bool online)
+{
+    if (!online || !window->available) {
+        lv_label_set_text_fmt(labels->amount, "%s  --", name);
+        lv_label_set_text(labels->reset, "");
+        return;
+    }
+
+    lv_label_set_text_fmt(labels->amount, "%s  %u%% left", name, (unsigned)window->remaining);
+    time_t reset = (time_t)window->resets_at;
+    struct tm local;
+    char formatted[16];
+    if (reset != 0 && localtime_r(&reset, &local) != NULL &&
+        strftime(formatted, sizeof(formatted), "%m/%d %H:%M", &local) != 0) {
+        lv_label_set_text_fmt(labels->reset, "Reset %s", formatted);
+    } else {
+        lv_label_set_text(labels->reset, "Reset --");
     }
 }
 
@@ -52,6 +90,8 @@ void indicator_host_view_init(lv_obj_t *card)
     }
 
     codex_status_label = label_at(card, &lv_font_montserrat_14, 0xB3C5D4, 0, 69);
+    five_hour = quota_labels_at(card, 0);
+    weekly = quota_labels_at(card, 210);
     const struct host_status initial = {0};
     indicator_host_view_update(&initial);
 }
@@ -66,6 +106,9 @@ void indicator_host_view_update(const struct host_status *status)
                           online ? codex_label(status->codex) : "--");
     lv_obj_set_style_text_color(codex_status_label,
         lv_color_hex(online && status->codex == HOST_CODEX_APPROVAL ? 0xF2C779 : 0xB3C5D4), 0);
+
+    update_quota(&five_hour, "5h quota", &status->five_hour, online);
+    update_quota(&weekly, "Weekly quota", &status->weekly, online);
 
     const uint8_t values[] = {status->cpu, status->memory, status->disk};
     for (int i = 0; i < 3; ++i) {

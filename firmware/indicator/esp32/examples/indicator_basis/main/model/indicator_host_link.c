@@ -39,17 +39,17 @@ static bool load_key(const char *hex)
     return true;
 }
 
-static bool valid_mac(const uint8_t *packet)
+static bool valid_mac(const uint8_t *packet, size_t payload_size)
 {
     uint8_t expected[HOST_STATUS_MAC_SIZE];
     const mbedtls_md_info_t *hash = mbedtls_md_info_from_type(MBEDTLS_MD_SHA256);
     if (hash == NULL || mbedtls_md_hmac(hash, host_key, sizeof(host_key),
-                                        packet, HOST_STATUS_PAYLOAD_SIZE, expected) != 0) {
+                                        packet, payload_size, expected) != 0) {
         return false;
     }
     uint8_t difference = 0;
     for (size_t i = 0; i < sizeof(expected); ++i) {
-        difference |= expected[i] ^ packet[HOST_STATUS_PAYLOAD_SIZE + i];
+        difference |= expected[i] ^ packet[payload_size + i];
     }
     return difference == 0;
 }
@@ -83,8 +83,9 @@ static void host_link_task(void *arg)
     struct host_status status = {.configured = true};
     uint64_t last_timestamp = 0;
     int64_t last_received = 0;
-    const int packet_size = HOST_STATUS_PAYLOAD_SIZE + HOST_STATUS_MAC_SIZE;
-    uint8_t packet[HOST_STATUS_PAYLOAD_SIZE + HOST_STATUS_MAC_SIZE + 1];
+    const int standard_size = HOST_STATUS_PAYLOAD_SIZE + HOST_STATUS_MAC_SIZE;
+    const int quota_size = HOST_STATUS_QUOTA_PAYLOAD_SIZE + HOST_STATUS_MAC_SIZE;
+    uint8_t packet[HOST_STATUS_QUOTA_PAYLOAD_SIZE + HOST_STATUS_MAC_SIZE + 1];
     bool dirty = !publish_status(&status);
     int descriptor = -1;
 
@@ -106,15 +107,20 @@ static void host_link_task(void *arg)
         }
         int64_t received = esp_timer_get_time();
         bool was_online = status.online;
+        bool had_quota = was_online && status.five_hour.available && status.weekly.available;
         struct timeval now;
-        if (length == packet_size && memcmp(packet, "DSH1", 4) == 0 &&
-            indicator_time_network_ready() && valid_mac(packet) &&
+        if ((length == standard_size || length == quota_size) &&
+            indicator_time_network_ready() && valid_mac(packet, length - HOST_STATUS_MAC_SIZE) &&
             gettimeofday(&now, NULL) == 0 &&
-            host_status_decode(packet, (uint64_t)now.tv_sec * 1000 + now.tv_usec / 1000,
+            host_status_decode(packet, length - HOST_STATUS_MAC_SIZE,
+                               (uint64_t)now.tv_sec * 1000 + now.tv_usec / 1000,
                                &last_timestamp, &status)) {
             last_received = received;
             if (!was_online) {
                 ESP_LOGI(TAG, "Authenticated Mac status received");
+            }
+            if (!had_quota && status.five_hour.available && status.weekly.available) {
+                ESP_LOGI(TAG, "Authenticated Codex quota received (5h and weekly)");
             }
             dirty = true;
         } else if (status.online && received - last_received >= 15LL * 1000000) {

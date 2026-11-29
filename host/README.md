@@ -20,6 +20,10 @@ python3 host/bridge.py --target 192.168.1.25 --key-file work/v0.3/host-private/m
 
 其他本地项目也可以调用同一个状态脚本。AI Content Factory 使用本机项目目录下的 `.codex/hooks.json`，直接指向 Desktop Station 的 `host/codex_status.py`。两个项目的 Hook 状态合并到 D1S 的 `Codex project` 一栏，优先显示需要审批的任务，其次显示运行中的任务。这一栏跟踪 Codex 项目任务的生命周期。
 
-UDP 消息通过 HMAC-SHA256 验证，Mac 单向发送到 D1S 的 UDP `44831`。消息内容为版本标记、UTC 毫秒、三个利用率百分比和一个状态码。状态消息不接受设备控制指令。固件验证时间窗口和递增时间戳，停止收到有效帧超过十五秒后清空显示。
+## Codex 账号额度
+
+从 D1S 固件 `0.3.3-dev` 起，可为发送器增加参数 `--codex-command /Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex`。发送器用桌面端内置的 Codex 读取当前登录账号的通用额度，每 120 秒查询一次，并继续每五秒发送局域网心跳。查询失败时，成功读取的额度最多保留十分钟。窗口重置时间已过时，会等待新读数。[App Server 额度接口](https://learn.chatgpt.com/docs/app-server#6-rate-limits-chatgpt)
+
+UDP 消息通过 HMAC-SHA256 验证，Mac 单向发送到 D1S 的 UDP `44831`。`DSH1` 传输时间戳、三个利用率百分比和项目状态。启用额度时，`DSH2` 另传输 5 小时及每周窗口的剩余百分比与 UTC 重置时间。`0.3.3-dev` 两种心跳都能接收。固件验证时间窗口和递增时间戳，停止收到有效帧超过十五秒后清空显示。
 
 [V0.3 开发记录](../docs/v0.3.md)
