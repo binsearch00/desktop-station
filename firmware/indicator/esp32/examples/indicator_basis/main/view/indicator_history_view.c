@@ -11,19 +11,26 @@
 #define COLOR_MUTED 0xB3C5D4
 #define COLOR_INDOOR 0x6FC5EF
 #define COLOR_OUTDOOR 0xF4B36B
+#define COLOR_SELECTED 0x274252
 
 struct trend_chart {
     lv_obj_t *chart;
+    lv_obj_t *title;
     lv_obj_t *top;
     lv_obj_t *bottom;
     lv_chart_series_t *series[2];
 };
 
-static struct trend_chart temperature;
-static struct trend_chart humidity;
+static struct trend_chart upper;
+static struct trend_chart lower;
 static lv_obj_t *home_screen;
 static lv_obj_t *screen;
 static lv_obj_t *empty_label;
+static lv_obj_t *temp_tab;
+static lv_obj_t *air_tab;
+static lv_obj_t *indoor_legend;
+static lv_obj_t *outdoor_legend;
+static bool air_quality;
 
 static lv_obj_t *make_label(lv_obj_t *parent, const char *text, const lv_font_t *font,
                             uint32_t color, lv_coord_t x, lv_coord_t y)
@@ -36,7 +43,7 @@ static lv_obj_t *make_label(lv_obj_t *parent, const char *text, const lv_font_t 
     return label;
 }
 
-static void make_chart(struct trend_chart *trend, const char *title, lv_coord_t y)
+static void make_chart(struct trend_chart *trend, lv_coord_t y)
 {
     lv_obj_t *panel = lv_obj_create(screen);
     lv_obj_remove_style_all(panel);
@@ -47,7 +54,7 @@ static void make_chart(struct trend_chart *trend, const char *title, lv_coord_t 
     lv_obj_set_style_bg_color(panel, lv_color_hex(COLOR_PANEL), 0);
     lv_obj_set_style_bg_opa(panel, LV_OPA_COVER, 0);
 
-    make_label(panel, title, &lv_font_montserrat_16, COLOR_TEXT, 12, 10);
+    trend->title = make_label(panel, "", &lv_font_montserrat_16, COLOR_TEXT, 12, 10);
     trend->top = make_label(panel, "", &lv_font_montserrat_12, COLOR_MUTED, 10, 35);
     trend->bottom = make_label(panel, "", &lv_font_montserrat_12, COLOR_MUTED, 10, 133);
 
@@ -70,13 +77,35 @@ static void make_chart(struct trend_chart *trend, const char *title, lv_coord_t 
     trend->chart = chart;
 }
 
+struct trend_scale {
+    int default_upper;
+    int padding;
+    int step;
+};
+
+static int axis_value(enum environment_history_series series, int value)
+{
+    switch (series) {
+    case HISTORY_CO2: return value * HISTORY_CO2_PPM_PER_COUNT;
+    case HISTORY_VOC: return value;
+    default:         return value / 10;
+    }
+}
+
 static bool update_chart(struct trend_chart *trend, enum environment_history_series first_series,
                          int64_t now_us, int64_t epoch)
 {
+    static const struct trend_scale scales[HISTORY_SERIES_COUNT] = {
+        [HISTORY_INDOOR_TEMP] = {.default_upper = 400, .padding = 20, .step = 10},
+        [HISTORY_INDOOR_HUMIDITY] = {.default_upper = 1000},
+        [HISTORY_CO2] = {.default_upper = 200, .padding = 5, .step = 10},
+        [HISTORY_VOC] = {.default_upper = 150, .padding = 10, .step = 10},
+    };
     int low = INT16_MAX;
     int high = INT16_MIN;
     int16_t values[ENVIRONMENT_HISTORY_MINUTES];
-    for (int s = 0; s < 2; ++s) {
+    int series_count = air_quality ? 1 : 2;
+    for (int s = 0; s < series_count; ++s) {
         indicator_history_read(first_series + s, now_us, epoch, values);
         lv_coord_t *points = lv_chart_get_y_array(trend->chart, trend->series[s]);
         for (int i = 0; i < ENVIRONMENT_HISTORY_MINUTES; ++i) {
@@ -91,18 +120,21 @@ static bool update_chart(struct trend_chart *trend, enum environment_history_ser
     }
 
     bool have_data = low <= high;
-    bool relative_humidity = first_series == HISTORY_INDOOR_HUMIDITY;
-    if (relative_humidity || !have_data) {
+    const struct trend_scale *scale = &scales[first_series];
+    if (!have_data || scale->padding == 0) {
         low = 0;
-        high = relative_humidity ? 1000 : 400;
+        high = scale->default_upper;
     } else {
-        int padding = LV_MAX((high - low) / 8, 20);
-        low = 10 * (int)floorf((low - padding) / 10.0f);
-        high = 10 * (int)ceilf((high + padding) / 10.0f);
+        int padding = LV_MAX((high - low) / 8, scale->padding);
+        low = scale->step * (int)floorf((low - padding) / (float)scale->step);
+        high = scale->step * (int)ceilf((high + padding) / (float)scale->step);
+        if (first_series != HISTORY_INDOOR_TEMP) {
+            low = LV_MAX(0, low);
+        }
     }
     lv_chart_set_range(trend->chart, LV_CHART_AXIS_PRIMARY_Y, low, high);
-    lv_label_set_text_fmt(trend->top, "%d", high / 10);
-    lv_label_set_text_fmt(trend->bottom, "%d", low / 10);
+    lv_label_set_text_fmt(trend->top, "%d", axis_value(first_series, high));
+    lv_label_set_text_fmt(trend->bottom, "%d", axis_value(first_series, low));
     lv_chart_refresh(trend->chart);
     return have_data;
 }
@@ -114,11 +146,18 @@ static void refresh_history(lv_timer_t *timer)
     }
     int64_t now_us = esp_timer_get_time();
     int64_t epoch = time(NULL);
-    bool have_temperature = update_chart(&temperature, HISTORY_INDOOR_TEMP, now_us, epoch);
-    bool have_humidity = update_chart(&humidity, HISTORY_INDOOR_HUMIDITY, now_us, epoch);
-    if (have_temperature || have_humidity) {
+    bool have_upper = update_chart(&upper, air_quality ? HISTORY_CO2 : HISTORY_INDOOR_TEMP, now_us, epoch);
+    bool have_lower = update_chart(&lower, air_quality ? HISTORY_VOC : HISTORY_INDOOR_HUMIDITY, now_us, epoch);
+    const char *empty = NULL;
+    if (!have_upper && !have_lower) {
+        empty = "Waiting for measurements";
+    } else if (air_quality && !have_lower) {
+        empty = "Waiting for valid VOC readings";
+    }
+    if (empty == NULL) {
         lv_obj_add_flag(empty_label, LV_OBJ_FLAG_HIDDEN);
     } else {
+        lv_label_set_text_static(empty_label, empty);
         lv_obj_clear_flag(empty_label, LV_OBJ_FLAG_HIDDEN);
     }
 }
@@ -126,6 +165,45 @@ static void refresh_history(lv_timer_t *timer)
 static void return_home(lv_event_t *event)
 {
     lv_scr_load(home_screen);
+}
+
+static void select_mode(bool show_air)
+{
+    air_quality = show_air;
+    lv_label_set_text_static(upper.title, show_air ? "CO2 (ppm)" : "Temperature (°C)");
+    lv_label_set_text_static(lower.title, show_air ? "VOC Index" : "Humidity (% RH)");
+    lv_chart_hide_series(upper.chart, upper.series[1], show_air);
+    lv_chart_hide_series(lower.chart, lower.series[1], show_air);
+    if (show_air) {
+        lv_obj_add_flag(indoor_legend, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(outdoor_legend, LV_OBJ_FLAG_HIDDEN);
+    } else {
+        lv_obj_clear_flag(indoor_legend, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_clear_flag(outdoor_legend, LV_OBJ_FLAG_HIDDEN);
+    }
+    lv_obj_set_style_bg_color(temp_tab, lv_color_hex(show_air ? COLOR_PANEL : COLOR_SELECTED), 0);
+    lv_obj_set_style_bg_color(air_tab, lv_color_hex(show_air ? COLOR_SELECTED : COLOR_PANEL), 0);
+    refresh_history(NULL);
+}
+
+static void select_chart_tab(lv_event_t *event)
+{
+    select_mode(lv_event_get_target(event) == air_tab);
+}
+
+static lv_obj_t *make_button(const char *text, lv_coord_t x, lv_coord_t y, lv_coord_t width,
+                             lv_coord_t height, lv_event_cb_t callback)
+{
+    lv_obj_t *button = lv_btn_create(screen);
+    lv_obj_remove_style_all(button);
+    lv_obj_set_pos(button, x, y);
+    lv_obj_set_size(button, width, height);
+    lv_obj_set_style_radius(button, 8, 0);
+    lv_obj_set_style_bg_color(button, lv_color_hex(COLOR_PANEL), 0);
+    lv_obj_set_style_bg_opa(button, LV_OPA_COVER, 0);
+    lv_obj_add_event_cb(button, callback, LV_EVENT_CLICKED, NULL);
+    lv_obj_center(make_label(button, text, &lv_font_montserrat_16, COLOR_TEXT, 0, 0));
+    return button;
 }
 
 static void create_history_screen(void)
@@ -136,27 +214,21 @@ static void create_history_screen(void)
     lv_obj_set_style_bg_color(screen, lv_color_hex(COLOR_BACKGROUND), 0);
     lv_obj_set_style_bg_opa(screen, LV_OPA_COVER, 0);
     make_label(screen, "Environment history", &lv_font_montserrat_20, COLOR_TEXT, 24, 23);
-    make_label(screen, "Indoor", &lv_font_montserrat_16, COLOR_INDOOR, 24, 62);
-    make_label(screen, "Outdoor", &lv_font_montserrat_16, COLOR_OUTDOOR, 96, 62);
+    make_button(LV_SYMBOL_LEFT " Back", 372, 12, 84, 44, return_home);
+    temp_tab = make_button("Temp & RH", 24, 57, 113, 38, select_chart_tab);
+    air_tab = make_button("Air quality", 145, 57, 113, 38, select_chart_tab);
+    indoor_legend = make_label(screen, "Indoor", &lv_font_montserrat_16, COLOR_INDOOR, 313, 67);
+    outdoor_legend = make_label(screen, "Outdoor", &lv_font_montserrat_16, COLOR_OUTDOOR, 379, 67);
 
-    lv_obj_t *back = lv_btn_create(screen);
-    lv_obj_remove_style_all(back);
-    lv_obj_set_pos(back, 372, 12);
-    lv_obj_set_size(back, 84, 44);
-    lv_obj_set_style_radius(back, 8, 0);
-    lv_obj_set_style_bg_color(back, lv_color_hex(COLOR_PANEL), 0);
-    lv_obj_set_style_bg_opa(back, LV_OPA_COVER, 0);
-    lv_obj_add_event_cb(back, return_home, LV_EVENT_CLICKED, NULL);
-    lv_obj_center(make_label(back, LV_SYMBOL_LEFT " Back", &lv_font_montserrat_16, COLOR_TEXT, 0, 0));
-
-    make_chart(&temperature, "Temperature (°C)", 93);
-    make_chart(&humidity, "Humidity (% RH)", 258);
-    make_label(screen, "59 min ago", &lv_font_montserrat_12, COLOR_MUTED, 78, 424);
-    make_label(screen, "30 min ago", &lv_font_montserrat_12, COLOR_MUTED, 222, 424);
+    make_chart(&upper, 105);
+    make_chart(&lower, 268);
+    make_label(screen, "59 min ago", &lv_font_montserrat_12, COLOR_MUTED, 78, 432);
+    make_label(screen, "30 min ago", &lv_font_montserrat_12, COLOR_MUTED, 222, 432);
     lv_obj_t *now = make_label(screen, "Now", &lv_font_montserrat_12, COLOR_MUTED, 0, 0);
-    lv_obj_align(now, LV_ALIGN_TOP_RIGHT, -40, 424);
+    lv_obj_align(now, LV_ALIGN_TOP_RIGHT, -40, 432);
     empty_label = make_label(screen, "Waiting for measurements", &lv_font_montserrat_12, COLOR_MUTED, 0, 0);
     lv_obj_align(empty_label, LV_ALIGN_BOTTOM_MID, 0, -12);
+    select_mode(false);
     lv_timer_create(refresh_history, 5000, NULL);
 }
 

@@ -6,7 +6,8 @@
 #include <math.h>
 #include <time.h>
 
-#define HISTORY_KEY "env-trend-v1"
+#define HISTORY_KEY "env-trend-v2"
+#define LEGACY_HISTORY_KEY "env-trend-v1"
 #define CHECKPOINT_INTERVAL_US (10LL * 60 * 1000000)
 
 static const char *TAG = "env-history";
@@ -18,15 +19,23 @@ static uint32_t history_revision;
 // Restore and checkpoint both run on app_main. The UI never touches this buffer or performs Flash I/O.
 static struct environment_history_snapshot staging;
 
-void indicator_history_restore(void)
+static bool load_snapshot(char *key)
 {
     size_t length = sizeof(staging);
-    esp_err_t result = indicator_storage_read(HISTORY_KEY, &staging, &length);
+    esp_err_t result = indicator_storage_read(key, &staging, &length);
     if (result == ESP_ERR_NVS_NOT_FOUND) {
-        return;
+        return false;
     }
-    if (result != ESP_OK || length != sizeof(staging) || !environment_history_snapshot_valid(&staging)) {
+    if (result != ESP_OK || !environment_history_decode_snapshot(&staging, length)) {
         ESP_LOGW(TAG, "History snapshot ignored: %s", result == ESP_OK ? "invalid format" : esp_err_to_name(result));
+        return false;
+    }
+    return true;
+}
+
+void indicator_history_restore(void)
+{
+    if (!load_snapshot(HISTORY_KEY) && !load_snapshot(LEGACY_HISTORY_KEY)) {
         return;
     }
     portENTER_CRITICAL(&history_lock);
@@ -37,12 +46,31 @@ void indicator_history_restore(void)
 
 void indicator_history_record_indoor(const struct indoor_sample *sample)
 {
-    if (sample->type != SENSOR_DATA_TEMP && sample->type != SENSOR_DATA_HUMIDITY) {
+    enum environment_history_series series;
+    int16_t value;
+    switch (sample->type) {
+    case SENSOR_DATA_TEMP:
+        series = HISTORY_INDOOR_TEMP;
+        value = lroundf(sample->value * 10);
+        break;
+    case SENSOR_DATA_HUMIDITY:
+        series = HISTORY_INDOOR_HUMIDITY;
+        value = lroundf(sample->value * 10);
+        break;
+    case SENSOR_DATA_CO2:
+        series = HISTORY_CO2;
+        value = lroundf(sample->value / HISTORY_CO2_PPM_PER_COUNT);
+        break;
+    case SENSOR_DATA_TVOC:
+        if (indoor_sample_state(sample, sample->received_us) != INDOOR_LIVE) {
+            return;
+        }
+        series = HISTORY_VOC;
+        value = sample->value;
+        break;
+    default:
         return;
     }
-    enum environment_history_series series = sample->type == SENSOR_DATA_TEMP ?
-                                            HISTORY_INDOOR_TEMP : HISTORY_INDOOR_HUMIDITY;
-    int16_t value = lroundf(sample->value * 10);
     portENTER_CRITICAL(&history_lock);
     environment_history_record(&history, series, sample->received_us, value);
     ++history_revision;
