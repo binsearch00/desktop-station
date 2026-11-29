@@ -23,4 +23,4 @@ BLE 广播使用 128 位 Service Data（AD 类型 `0x21`），UUID 为 `e05e9d91
 
 - 通过 Seeed Arduino 的串口 DFU 写入 XIAO nRF52840 Sense 应用，设备重启后重新出现 USB 串口。
 - 从 USB 串口和 Mac CoreBluetooth 独立读取数据。短扫描捕捉到两组匹配值，延长后收到四组广播，其中连续三组与串口的序号、温度和湿度完全一致。
-- 本次以 USB 供电验证节点。下一步是在 D1S 固件加入 BLE 接收和室外读数显示。
+- 本次以 USB 供电验证节点。D1S 的接收与首页显示见 [V0.4 验证记录](../../docs/v0.4.md)。

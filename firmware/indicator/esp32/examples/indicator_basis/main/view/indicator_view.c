@@ -9,6 +9,7 @@
 #include "indicator_weather_view.h"
 #include "indicator_indoor_view.h"
 #include "indicator_host_view.h"
+#include "indicator_outdoor_view.h"
 
 #include "esp_wifi.h"
 #include <time.h>
@@ -771,6 +772,9 @@ static void __view_event_handler(void* handler_args, esp_event_base_t base, int3
         }
         case VIEW_EVENT_WEATHER:
             indicator_weather_view_update(event_data);
+            break;
+        case VIEW_EVENT_OUTDOOR_SAMPLE:
+            indicator_outdoor_view_update(event_data);
             break;
         case VIEW_EVENT_HOST_STATUS:
             indicator_host_view_update(event_data);

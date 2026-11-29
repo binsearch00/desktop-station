@@ -10,7 +10,7 @@ WINDOW_MINUTES = (300, 10080)
 EMPTY_QUOTA = (None, None)
 REFRESH_SECONDS = 120
 MAX_AGE_SECONDS = 600
-REQUEST_TIMEOUT = 15
+REQUEST_TIMEOUT = 20
 
 
 def parse_quota(result):
@@ -44,17 +44,14 @@ def parse_quota(result):
 
 
 def read_quota(executable):
-    messages = [
-        {"id": 1, "method": "initialize", "params": {
-            "clientInfo": {"name": "desktop-station", "version": "1.0"},
-        }},
-        {"method": "initialized"},
-        {"id": 2, "method": "account/rateLimits/read", "params": {"excludeResetCreditDetails": True}},
-    ]
+    initialize = {"id": 1, "method": "initialize", "params": {
+        "clientInfo": {"name": "desktop-station", "version": "1.0"},
+    }}
+    read = {"id": 2, "method": "account/rateLimits/read", "params": {"excludeResetCreditDetails": True}}
     with subprocess.Popen([str(executable), "app-server", "--listen", "stdio://"],
                           stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as process:
         try:
-            process.stdin.write(b"".join(json.dumps(message).encode() + b"\n" for message in messages))
+            process.stdin.write(json.dumps(initialize).encode() + b"\n")
             process.stdin.flush()
             deadline = time.monotonic() + REQUEST_TIMEOUT
             pending = b""
@@ -67,12 +64,19 @@ def read_quota(executable):
                     *lines, pending = (pending + chunk).split(b"\n")
                     for line in lines:
                         message = json.loads(line)
-                        if not isinstance(message, dict) or message.get("id") != 2:
+                        if not isinstance(message, dict):
                             continue
-                        result = message.get("result")
-                        if not isinstance(result, dict):
-                            raise RuntimeError("Codex quota request failed")
-                        return parse_quota(result)
+                        if message.get("id") == 1:
+                            if not isinstance(message.get("result"), dict):
+                                raise RuntimeError("Codex App Server initialization failed")
+                            # Start the account request only after the server acknowledges initialization.
+                            process.stdin.write(b'{"method":"initialized"}\n' + json.dumps(read).encode() + b"\n")
+                            process.stdin.flush()
+                        elif message.get("id") == 2:
+                            result = message.get("result")
+                            if not isinstance(result, dict):
+                                raise RuntimeError("Codex quota request failed")
+                            return parse_quota(result)
             raise RuntimeError("Codex quota response unavailable")
         finally:
             process.terminate()

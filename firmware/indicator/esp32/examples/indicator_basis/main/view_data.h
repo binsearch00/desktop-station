@@ -153,6 +153,8 @@ enum {
     VIEW_EVENT_WEATHER,          // struct weather_view_data
     VIEW_EVENT_HOST_STATUS,      // struct host_status
 
+    VIEW_EVENT_OUTDOOR_SAMPLE,   // struct outdoor_sample
+
     VIEW_EVENT_ALL,
 };
 

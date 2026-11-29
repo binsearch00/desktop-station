@@ -1,6 +1,7 @@
 #include "indicator_home_view.h"
 #include "indicator_host_view.h"
 #include "indicator_indoor_view.h"
+#include "indicator_outdoor_view.h"
 #include "indicator_weather_view.h"
 #include "ui.h"
 
@@ -32,20 +33,21 @@ static lv_obj_t *home_card(lv_obj_t *parent, lv_coord_t height)
 
 void indicator_home_view_init(void)
 {
-    date_label = header_label(&lv_font_montserrat_16, 0xB3C5D4, 24, 14);
-    clock_label = header_label(&lv_font_montserrat_48, 0xF1F4F7, 24, 35);
-    period_label = header_label(&lv_font_montserrat_16, 0xB3C5D4, 198, 63);
+    date_label = header_label(&lv_font_montserrat_16, 0xB3C5D4, 223, 29);
+    clock_label = header_label(&lv_font_montserrat_48, 0xF1F4F7, 24, 12);
+    period_label = header_label(&lv_font_montserrat_16, 0xB3C5D4, 182, 39);
 
     lv_obj_t *cards = lv_obj_create(ui_screen_time);
     lv_obj_remove_style_all(cards);
     lv_obj_clear_flag(cards, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
     lv_obj_set_size(cards, 432, LV_SIZE_CONTENT);
-    lv_obj_align(cards, LV_ALIGN_TOP_MID, 0, 100);
+    lv_obj_align(cards, LV_ALIGN_TOP_MID, 0, 76);
     lv_obj_set_flex_flow(cards, LV_FLEX_FLOW_COLUMN);
-    lv_obj_set_style_pad_row(cards, 10, 0);
+    lv_obj_set_style_pad_row(cards, 8, 0);
 
-    indicator_weather_view_init(home_card(cards, 124));
+    indicator_weather_view_init(home_card(cards, 100));
     indicator_indoor_view_init(home_card(cards, 80));
+    indicator_outdoor_view_init(home_card(cards, 48));
     indicator_host_view_init(home_card(cards, 148));
 }
 

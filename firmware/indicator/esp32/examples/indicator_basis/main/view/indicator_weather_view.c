@@ -71,17 +71,20 @@ void indicator_weather_view_update(const struct weather_view_data *weather)
 void indicator_weather_view_init(lv_obj_t *card)
 {
     title_label = weather_label(card, &lv_font_montserrat_16, 0xF1F4F7);
-    lv_obj_set_width(title_label, lv_pct(100));
+    lv_obj_set_width(title_label, 204);
     lv_label_set_long_mode(title_label, LV_LABEL_LONG_DOT);
     status_label = weather_label(card, &lv_font_montserrat_12, 0xB3C5D4);
-    lv_obj_set_y(status_label, 21);
+    lv_obj_set_width(status_label, 200);
+    lv_obj_set_pos(status_label, 208, 2);
+    lv_obj_set_style_text_align(status_label, LV_TEXT_ALIGN_RIGHT, 0);
+    lv_label_set_long_mode(status_label, LV_LABEL_LONG_DOT);
 
     for (int i = 0; i < STATION_FORECAST_DAYS; ++i) {
         dates[i] = weather_label(card, &lv_font_montserrat_12, 0xB3C5D4);
         temperatures[i] = weather_label(card, &lv_font_montserrat_18, 0xF1F4F7);
         conditions[i] = weather_label(card, &lv_font_montserrat_12, 0xB3C5D4);
         lv_obj_t *labels[] = {dates[i], temperatures[i], conditions[i]};
-        const int rows[] = {43, 60, 83};
+        const int rows[] = {23, 39, 61};
         for (int row = 0; row < 3; ++row) {
             lv_obj_set_width(labels[row], 136);
             lv_obj_set_pos(labels[row], i * 136, rows[row]);

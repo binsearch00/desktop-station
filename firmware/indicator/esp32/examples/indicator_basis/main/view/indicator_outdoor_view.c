@@ -1,0 +1,64 @@
+#include "indicator_outdoor_view.h"
+
+#include "esp_timer.h"
+#include <stdio.h>
+
+static lv_obj_t *temperature_label;
+static lv_obj_t *humidity_label;
+static lv_obj_t *status_label;
+static struct outdoor_sample latest;
+static bool showing_live;
+
+static lv_obj_t *label_at(lv_obj_t *card, const lv_font_t *font, uint32_t color, int x, int y)
+{
+    lv_obj_t *label = lv_label_create(card);
+    lv_obj_set_style_text_font(label, font, 0);
+    lv_obj_set_style_text_color(label, lv_color_hex(color), 0);
+    lv_obj_set_pos(label, x, y);
+    return label;
+}
+
+static void show_unavailable(const char *status)
+{
+    lv_label_set_text(temperature_label, "-- °C");
+    lv_label_set_text(humidity_label, "-- % RH");
+    lv_label_set_text(status_label, status);
+    lv_obj_set_style_text_color(status_label, lv_color_hex(0xB3C5D4), 0);
+    showing_live = false;
+}
+
+static void expire_readings(lv_timer_t *timer)
+{
+    if (showing_live && !outdoor_sample_is_fresh(&latest, esp_timer_get_time())) {
+        show_unavailable("Stale");
+    }
+}
+
+void indicator_outdoor_view_init(lv_obj_t *card)
+{
+    lv_obj_t *title = label_at(card, &lv_font_montserrat_16, 0xF1F4F7, 0, 2);
+    lv_label_set_text(title, "Outdoor");
+    temperature_label = label_at(card, &lv_font_montserrat_18, 0xF1F4F7, 107, 0);
+    humidity_label = label_at(card, &lv_font_montserrat_18, 0xF1F4F7, 202, 0);
+    status_label = label_at(card, &lv_font_montserrat_12, 0xB3C5D4, 0, 4);
+    lv_obj_align(status_label, LV_ALIGN_TOP_RIGHT, 0, 4);
+    show_unavailable("Waiting for BLE");
+    lv_timer_create(expire_readings, 1000, NULL);
+}
+
+void indicator_outdoor_view_update(const struct outdoor_sample *sample)
+{
+    latest = *sample;
+    if (!outdoor_sample_is_fresh(sample, esp_timer_get_time())) {
+        show_unavailable("Stale");
+        return;
+    }
+    char text[16];
+    snprintf(text, sizeof(text), "%.1f °C", sample->temperature_centi_c / 100.0);
+    lv_label_set_text(temperature_label, text);
+    snprintf(text, sizeof(text), "%.1f%% RH", sample->humidity_centi_rh / 100.0);
+    lv_label_set_text(humidity_label, text);
+    lv_label_set_text(status_label, "Live");
+    lv_obj_set_style_text_color(status_label, lv_color_hex(0x79C6AA), 0);
+    showing_live = true;
+}
