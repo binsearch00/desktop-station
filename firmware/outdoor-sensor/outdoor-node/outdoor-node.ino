@@ -2,12 +2,17 @@
 #include <Wire.h>
 #include <bluefruit.h>
 #include <math.h>
+#include <nrf_soc.h>
 
 namespace {
 constexpr uint8_t kSensorAddress = 0x44;
 constexpr unsigned long kSampleIntervalMs = 10000;
 constexpr unsigned long kAdvertisingWindowMs = 2500;
-constexpr uint8_t kProtocolVersion = 1;
+constexpr uint8_t kProtocolVersion = 2;
+constexpr uint8_t kBatteryLevelUnknown = 0xFF;
+constexpr uint8_t kPowerStatusUnknown = 0;
+constexpr uint8_t kUsbPresent = 1;
+constexpr uint8_t kUsbAbsent = 2;
 // BLE Service Data sends UUID e05e9d91-b93d-46b4-8b08-997351e39185 least-significant byte first.
 constexpr uint8_t kServiceUuid[] = {
     0x85, 0x91, 0xe3, 0x51, 0x73, 0x99, 0x08, 0x8b,
@@ -21,6 +26,15 @@ uint16_t sequence;
 void writeLe16(uint8_t *dest, uint16_t value) {
   dest[0] = static_cast<uint8_t>(value);
   dest[1] = static_cast<uint8_t>(value >> 8);
+}
+
+uint8_t usbPowerStatus() {
+  uint32_t status;
+  if (sd_power_usbregstatus_get(&status) != NRF_SUCCESS) {
+    return kPowerStatusUnknown;
+  }
+  // VBUS detection works on a power adapter without a USB serial host.
+  return (status & POWER_USBREGSTATUS_VBUSDETECT_Msk) ? kUsbPresent : kUsbAbsent;
 }
 
 void report(const char *message, int result) {
@@ -70,13 +84,16 @@ void loop() {
 
     bool sent = false;
     if (bleReady) {
-      uint8_t data[sizeof(kServiceUuid) + 7];
+      uint8_t data[sizeof(kServiceUuid) + 9];
       memcpy(data, kServiceUuid, sizeof(kServiceUuid));
       uint8_t *sample = data + sizeof(kServiceUuid);
       sample[0] = kProtocolVersion;
       writeLe16(sample + 1, sequence);
       writeLe16(sample + 3, static_cast<uint16_t>(centiC));
       writeLe16(sample + 5, centiRh);
+      // The Grove Base cell and charger status are not wired to the XIAO.
+      sample[7] = kBatteryLevelUnknown;
+      sample[8] = usbPowerStatus();
 
       advertising.clearData();
       sent = advertising.addFlags(BLE_GAP_ADV_FLAGS_LE_ONLY_GENERAL_DISC_MODE) &&

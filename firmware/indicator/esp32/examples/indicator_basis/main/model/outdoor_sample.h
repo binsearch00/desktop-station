@@ -5,11 +5,28 @@
 #include <stddef.h>
 #include <stdint.h>
 
+enum outdoor_battery_level {
+    OUTDOOR_BATTERY_UNKNOWN,
+    OUTDOOR_BATTERY_PERCENT,
+    OUTDOOR_BATTERY_BARS,
+};
+
+enum outdoor_power_status {
+    OUTDOOR_POWER_UNKNOWN = 0,
+    OUTDOOR_USB_PRESENT = 1,
+    OUTDOOR_USB_ABSENT = 2,
+    OUTDOOR_CHARGING = 3,
+    OUTDOOR_NOT_CHARGING = 4,
+};
+
 struct outdoor_sample {
     uint16_t sequence;
     int16_t temperature_centi_c;
     uint16_t humidity_centi_rh;
     int64_t received_us;
+    enum outdoor_battery_level battery_level;
+    uint8_t battery_value;
+    enum outdoor_power_status power_status;
 };
 
 bool outdoor_sample_decode(const uint8_t *advertisement, size_t size, struct outdoor_sample *sample);
