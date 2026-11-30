@@ -36,6 +36,8 @@ bool weather_forecast_decode(const char *body, struct weather_forecast *forecast
     const cJSON *codes = cJSON_GetObjectItemCaseSensitive(daily, "weather_code");
     const cJSON *lows = cJSON_GetObjectItemCaseSensitive(daily, "temperature_2m_min");
     const cJSON *highs = cJSON_GetObjectItemCaseSensitive(daily, "temperature_2m_max");
+    const cJSON *wind_speeds = cJSON_GetObjectItemCaseSensitive(daily, "wind_speed_10m_max");
+    const cJSON *wind_directions = cJSON_GetObjectItemCaseSensitive(daily, "wind_direction_10m_dominant");
     struct weather_forecast parsed = {0};
     bool valid = cJSON_IsArray(dates) && cJSON_IsArray(codes) &&
                  cJSON_IsArray(lows) && cJSON_IsArray(highs);
@@ -58,6 +60,17 @@ bool weather_forecast_decode(const char *body, struct weather_forecast *forecast
             day->code = code->valueint;
             day->low_c = (int)lround(low->valuedouble);
             day->high_c = (int)lround(high->valuedouble);
+            // Wind is optional so a missing daily value does not discard the forecast.
+            const cJSON *speed = cJSON_IsArray(wind_speeds) ? cJSON_GetArrayItem(wind_speeds, i) : NULL;
+            if (cJSON_IsNumber(speed) && speed->valuedouble >= 0 && speed->valuedouble <= 999) {
+                day->wind_speed_kmh = (int)lround(speed->valuedouble);
+                day->has_wind_speed = true;
+            }
+            const cJSON *direction = cJSON_IsArray(wind_directions) ? cJSON_GetArrayItem(wind_directions, i) : NULL;
+            if (cJSON_IsNumber(direction) && direction->valuedouble >= 0 && direction->valuedouble <= 360) {
+                day->wind_from_deg = (int)lround(direction->valuedouble) % 360;
+                day->has_wind_direction = true;
+            }
         }
     }
     cJSON_Delete(root);
@@ -65,6 +78,17 @@ bool weather_forecast_decode(const char *body, struct weather_forecast *forecast
         *forecast = parsed;
     }
     return valid;
+}
+
+int weather_beaufort_force(int speed_kmh)
+{
+    static const int minimum_kmh[] = {1, 6, 12, 20, 29, 39, 50, 62, 75, 89, 103, 118};
+    size_t force = 0;
+    while (force < sizeof(minimum_kmh) / sizeof(minimum_kmh[0]) &&
+           speed_kmh >= minimum_kmh[force]) {
+        ++force;
+    }
+    return (int)force;
 }
 
 const char *weather_condition_label(int code)

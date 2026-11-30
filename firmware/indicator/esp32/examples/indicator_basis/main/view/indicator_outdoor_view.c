@@ -9,12 +9,11 @@ static lv_obj_t *status_label;
 static struct outdoor_sample latest;
 static bool showing_live;
 
-static lv_obj_t *label_at(lv_obj_t *card, const lv_font_t *font, uint32_t color, int x, int y)
+static lv_obj_t *outdoor_label(lv_obj_t *card, const lv_font_t *font, uint32_t color)
 {
     lv_obj_t *label = lv_label_create(card);
     lv_obj_set_style_text_font(label, font, 0);
     lv_obj_set_style_text_color(label, lv_color_hex(color), 0);
-    lv_obj_set_pos(label, x, y);
     return label;
 }
 
@@ -36,15 +35,18 @@ static void expire_readings(lv_timer_t *timer)
 
 void indicator_outdoor_view_init(lv_obj_t *card)
 {
-    lv_obj_t *title = label_at(card, &lv_font_montserrat_16, 0xF1F4F7, 0, 2);
+    lv_obj_t *title = outdoor_label(card, &lv_font_montserrat_16, 0xF1F4F7);
     lv_label_set_text(title, "Outdoor");
-    temperature_label = label_at(card, &lv_font_montserrat_18, 0xF1F4F7, 107, 0);
-    humidity_label = label_at(card, &lv_font_montserrat_18, 0xF1F4F7, 202, 0);
-    status_label = label_at(card, &lv_font_montserrat_12, 0xB3C5D4, 0, 4);
-    lv_obj_align(status_label, LV_ALIGN_TOP_RIGHT, -18, 4);
-    lv_obj_t *history_link = label_at(card, &lv_font_montserrat_12, 0xB3C5D4, 0, 4);
+    lv_obj_align(title, LV_ALIGN_LEFT_MID, 0, 0);
+    temperature_label = outdoor_label(card, &lv_font_montserrat_18, 0xF1F4F7);
+    lv_obj_align(temperature_label, LV_ALIGN_LEFT_MID, 107, 0);
+    humidity_label = outdoor_label(card, &lv_font_montserrat_18, 0xF1F4F7);
+    lv_obj_align(humidity_label, LV_ALIGN_LEFT_MID, 202, 0);
+    status_label = outdoor_label(card, &lv_font_montserrat_12, 0xB3C5D4);
+    lv_obj_align(status_label, LV_ALIGN_RIGHT_MID, -18, 0);
+    lv_obj_t *history_link = outdoor_label(card, &lv_font_montserrat_12, 0xB3C5D4);
     lv_label_set_text(history_link, LV_SYMBOL_RIGHT);
-    lv_obj_align(history_link, LV_ALIGN_TOP_RIGHT, 0, 4);
+    lv_obj_align(history_link, LV_ALIGN_RIGHT_MID, 0, 0);
     show_unavailable("Waiting for BLE");
     lv_timer_create(expire_readings, 1000, NULL);
 }

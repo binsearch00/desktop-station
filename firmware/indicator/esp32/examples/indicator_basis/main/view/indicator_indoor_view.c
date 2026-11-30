@@ -123,8 +123,8 @@ void indicator_indoor_view_init(lv_obj_t *card)
         lv_label_set_text(name, names[i]);
         lv_obj_set_width(name, 102);
         lv_obj_set_width(ui->home_value, 102);
-        lv_obj_set_pos(name, i * 102, 21);
-        lv_obj_set_pos(ui->home_value, i * 102, 36);
+        lv_obj_set_pos(name, i * 102, 20);
+        lv_obj_set_pos(ui->home_value, i * 102, 35);
         lv_obj_set_style_text_align(name, LV_TEXT_ALIGN_CENTER, 0);
         lv_obj_set_style_text_align(ui->home_value, LV_TEXT_ALIGN_CENTER, 0);
 

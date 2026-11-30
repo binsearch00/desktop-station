@@ -17,6 +17,10 @@ struct weather_day {
     int code;
     int low_c;
     int high_c;
+    int wind_speed_kmh;
+    int wind_from_deg;
+    bool has_wind_speed;
+    bool has_wind_direction;
 };
 
 struct weather_forecast {
@@ -47,5 +51,6 @@ struct weather_view_data {
 bool weather_location_valid(const struct weather_location *location);
 bool weather_forecast_decode(const char *body, struct weather_forecast *forecast);
 const char *weather_condition_label(int code);
+int weather_beaufort_force(int speed_kmh);
 
 #endif

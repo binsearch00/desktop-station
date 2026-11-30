@@ -19,13 +19,14 @@ static lv_obj_t *header_label(const lv_font_t *font, uint32_t color, int x, int 
     return label;
 }
 
-static lv_obj_t *home_card(lv_obj_t *parent, lv_coord_t height)
+static lv_obj_t *home_card(lv_obj_t *parent, lv_coord_t height, lv_coord_t vertical_padding)
 {
     lv_obj_t *card = lv_obj_create(parent);
     lv_obj_remove_style_all(card);
     lv_obj_clear_flag(card, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
     lv_obj_set_size(card, lv_pct(100), height);
-    lv_obj_set_style_pad_all(card, 12, 0);
+    lv_obj_set_style_pad_hor(card, 12, 0);
+    lv_obj_set_style_pad_ver(card, vertical_padding, 0);
     lv_obj_set_style_radius(card, 12, 0);
     lv_obj_set_style_bg_color(card, lv_color_hex(0x191F26), 0);
     lv_obj_set_style_bg_opa(card, LV_OPA_COVER, 0);
@@ -46,12 +47,12 @@ void indicator_home_view_init(void)
     lv_obj_set_flex_flow(cards, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_row(cards, 8, 0);
 
-    indicator_weather_view_init(home_card(cards, 100));
-    indicator_indoor_view_init(home_card(cards, 80));
-    lv_obj_t *outdoor = home_card(cards, 48);
+    indicator_weather_view_init(home_card(cards, 116, 12));
+    indicator_indoor_view_init(home_card(cards, 68, 6));
+    lv_obj_t *outdoor = home_card(cards, 44, 8);
     indicator_outdoor_view_init(outdoor);
     indicator_history_view_init(ui_screen_time, outdoor);
-    indicator_host_view_init(home_card(cards, 148));
+    indicator_host_view_init(home_card(cards, 148, 12));
 }
 
 void indicator_home_view_update_clock(const struct tm *local, bool time_format_24)

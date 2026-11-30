@@ -69,12 +69,16 @@ static bool fetch_forecast(const struct weather_location *location,
                            struct weather_response *response,
                            struct weather_forecast *forecast)
 {
-    char url[256];
-    snprintf(url, sizeof(url),
+    char url[320];
+    int length = snprintf(url, sizeof(url),
              "https://api.open-meteo.com/v1/forecast?latitude=%.4f&longitude=%.4f"
              "&daily=weather_code,temperature_2m_min,temperature_2m_max"
-             "&timezone=auto&forecast_days=3&temperature_unit=celsius",
+             ",wind_speed_10m_max,wind_direction_10m_dominant"
+             "&timezone=auto&forecast_days=3&temperature_unit=celsius&wind_speed_unit=kmh",
              location->latitude, location->longitude);
+    if (length < 0 || (size_t)length >= sizeof(url)) {
+        return false;
+    }
 
     const esp_http_client_config_t config = {
         .url = url,
