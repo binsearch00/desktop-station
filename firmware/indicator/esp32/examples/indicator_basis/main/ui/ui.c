@@ -183,17 +183,24 @@ lv_anim_start(&PropertyAnimation_1);
 
 ///////////////////// FUNCTIONS ////////////////////
 
+static void change_screen_from_gesture(lv_obj_t *target, lv_scr_load_anim_t animation)
+{
+    // Stop the same touch from clicking a card when the finger is released.
+    lv_indev_wait_release(lv_indev_get_act());
+    _ui_screen_change(target, animation, 200, 0);
+}
+
 void ui_event_screen_time( lv_event_t * e) {
     lv_event_code_t event_code = lv_event_get_code(e);lv_obj_t * target = lv_event_get_target(e);
 if ( event_code == LV_EVENT_GESTURE &&  lv_indev_get_gesture_dir(lv_indev_get_act()) == LV_DIR_LEFT  ) {
-      _ui_screen_change( ui_screen_sensor, LV_SCR_LOAD_ANIM_MOVE_LEFT, 200, 0);
+      change_screen_from_gesture(ui_screen_sensor, LV_SCR_LOAD_ANIM_MOVE_LEFT);
 }
 if ( event_code == LV_EVENT_GESTURE &&  lv_indev_get_gesture_dir(lv_indev_get_act()) == LV_DIR_RIGHT  ) {
-      _ui_screen_change( ui_screen_setting, LV_SCR_LOAD_ANIM_MOVE_RIGHT, 200, 0);
+      change_screen_from_gesture(ui_screen_setting, LV_SCR_LOAD_ANIM_MOVE_RIGHT);
 }
 if ( event_code == LV_EVENT_GESTURE &&  lv_indev_get_gesture_dir(lv_indev_get_act()) == LV_DIR_BOTTOM  ) {
       ui_screen_last = ui_screen_time;
-      _ui_screen_change( ui_screen_wifi, LV_SCR_LOAD_ANIM_MOVE_BOTTOM, 200, 0);
+      change_screen_from_gesture(ui_screen_wifi, LV_SCR_LOAD_ANIM_MOVE_BOTTOM);
 }
 }
 void ui_event_wifi__st_button_1( lv_event_t * e) {
@@ -206,13 +213,13 @@ if ( event_code == LV_EVENT_CLICKED) {
 void ui_event_screen_sensor( lv_event_t * e) {
     lv_event_code_t event_code = lv_event_get_code(e);lv_obj_t * target = lv_event_get_target(e);
 if ( event_code == LV_EVENT_GESTURE &&  lv_indev_get_gesture_dir(lv_indev_get_act()) == LV_DIR_RIGHT  ) {
-      _ui_screen_change( ui_screen_time, LV_SCR_LOAD_ANIM_MOVE_RIGHT, 200, 0);
+      change_screen_from_gesture(ui_screen_time, LV_SCR_LOAD_ANIM_MOVE_RIGHT);
 }
 if ( event_code == LV_EVENT_GESTURE &&  lv_indev_get_gesture_dir(lv_indev_get_act()) == LV_DIR_LEFT  ) {
-      _ui_screen_change( ui_screen_setting, LV_SCR_LOAD_ANIM_MOVE_LEFT, 200, 0);
+      change_screen_from_gesture(ui_screen_setting, LV_SCR_LOAD_ANIM_MOVE_LEFT);
 }
 if ( event_code == LV_EVENT_GESTURE &&  lv_indev_get_gesture_dir(lv_indev_get_act()) == LV_DIR_TOP  ) {
-      _ui_screen_change( ui_screen_time, LV_SCR_LOAD_ANIM_MOVE_TOP, 200, 0);
+      change_screen_from_gesture(ui_screen_time, LV_SCR_LOAD_ANIM_MOVE_TOP);
 }
 }
 void ui_event_wifi__st_button_2( lv_event_t * e) {
@@ -225,13 +232,13 @@ if ( event_code == LV_EVENT_CLICKED) {
 void ui_event_screen_setting( lv_event_t * e) {
     lv_event_code_t event_code = lv_event_get_code(e);lv_obj_t * target = lv_event_get_target(e);
 if ( event_code == LV_EVENT_GESTURE &&  lv_indev_get_gesture_dir(lv_indev_get_act()) == LV_DIR_LEFT  ) {
-      _ui_screen_change( ui_screen_time, LV_SCR_LOAD_ANIM_MOVE_LEFT, 200, 0);
+      change_screen_from_gesture(ui_screen_time, LV_SCR_LOAD_ANIM_MOVE_LEFT);
 }
 if ( event_code == LV_EVENT_GESTURE &&  lv_indev_get_gesture_dir(lv_indev_get_act()) == LV_DIR_RIGHT  ) {
-      _ui_screen_change( ui_screen_sensor, LV_SCR_LOAD_ANIM_MOVE_RIGHT, 200, 0);
+      change_screen_from_gesture(ui_screen_sensor, LV_SCR_LOAD_ANIM_MOVE_RIGHT);
 }
 if ( event_code == LV_EVENT_GESTURE &&  lv_indev_get_gesture_dir(lv_indev_get_act()) == LV_DIR_TOP  ) {
-      _ui_screen_change( ui_screen_time, LV_SCR_LOAD_ANIM_MOVE_TOP, 200, 0);
+      change_screen_from_gesture(ui_screen_time, LV_SCR_LOAD_ANIM_MOVE_TOP);
 }
 }
 void ui_event_wifi__st_button_3( lv_event_t * e) {

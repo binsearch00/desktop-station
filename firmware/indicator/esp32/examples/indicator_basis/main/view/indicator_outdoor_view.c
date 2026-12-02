@@ -2,6 +2,9 @@
 
 #include "esp_timer.h"
 #include <stdio.h>
+#ifdef ESP_PLATFORM
+#include "esp_log.h"
+#endif
 
 static lv_obj_t *temperature_label;
 static lv_obj_t *humidity_label;
@@ -52,6 +55,11 @@ static void render_battery(const struct outdoor_sample *sample)
 
 static void show_unavailable(const char *status)
 {
+#ifdef ESP_PLATFORM
+    if (showing_live) {
+        ESP_LOGW("outdoor_view", "BLE sample expired");
+    }
+#endif
     lv_label_set_text(temperature_label, "-- °C");
     lv_label_set_text(humidity_label, "-- % RH");
     const struct outdoor_sample unknown = {0};
@@ -92,11 +100,22 @@ void indicator_outdoor_view_init(lv_obj_t *card)
 
 void indicator_outdoor_view_update(const struct outdoor_sample *sample)
 {
+#ifdef ESP_PLATFORM
+    const bool power_changed = latest.power_status != sample->power_status ||
+                               latest.battery_level != sample->battery_level;
+#endif
     latest = *sample;
     if (!outdoor_sample_is_fresh(sample, esp_timer_get_time())) {
         show_unavailable("Stale");
         return;
     }
+#ifdef ESP_PLATFORM
+    if (!showing_live || power_changed) {
+        ESP_LOGI("outdoor_view", "BLE live seq=%u power=%s battery_kind=%u",
+                 (unsigned)sample->sequence, power_status_text(sample->power_status),
+                 (unsigned)sample->battery_level);
+    }
+#endif
     char text[16];
     snprintf(text, sizeof(text), "%.1f °C", sample->temperature_centi_c / 100.0);
     lv_label_set_text(temperature_label, text);

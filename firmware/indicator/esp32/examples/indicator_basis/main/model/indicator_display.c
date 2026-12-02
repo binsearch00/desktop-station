@@ -64,8 +64,12 @@ static bool __timer_st_get(void)
 static void __display_st_set( bool st )
 {
     xSemaphoreTake(__g_data_mutex, portMAX_DELAY);
+    bool changed = __g_display_model.display_st != st;
     __g_display_model.display_st = st;
     xSemaphoreGive(__g_data_mutex);
+    if (changed) {
+        ESP_LOGI(TAG, "backlight=%s", st ? "on" : "off");
+    }
 }
 
 static bool __display_st_get(void)

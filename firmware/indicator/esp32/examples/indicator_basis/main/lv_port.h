@@ -27,6 +27,10 @@ void lv_port_sem_take(void);
  */
 void lv_port_sem_give(void);
 
+void lv_port_watch_screen(lv_obj_t *screen, const char *name);
+
+void lv_port_request_rgb_test(void);
+
 #ifdef __cplusplus
 }
 #endif

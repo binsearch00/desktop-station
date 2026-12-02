@@ -13,6 +13,7 @@
 #include "indicator_outdoor_view.h"
 
 #include "esp_wifi.h"
+#include "lv_port.h"
 #include <time.h>
 
 
@@ -1012,6 +1013,10 @@ int indicator_view_init(void)
 {
     ui_init();
     indicator_home_view_init();
+    lv_port_watch_screen(ui_screen_time, "home");
+    lv_port_watch_screen(ui_screen_sensor, "indoor");
+    lv_port_watch_screen(ui_screen_setting, "settings");
+    lv_port_watch_screen(ui_screen_wifi, "wifi");
     clock_update(true);
 
     wifi_list_event_init();

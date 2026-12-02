@@ -2,6 +2,7 @@
 #include "indicator_display.h"
 #include "bsp_btn.h"
 #include "esp_timer.h"
+#include "lv_port.h"
 
 static uint32_t hold_cnt=0;
 static bool sleep_flag=false;
@@ -44,6 +45,7 @@ static void __btn_click_callback(void* arg)
 static void __btn_double_click_callback(void* arg)
 {
     ESP_LOGI("btn", "double click");
+    lv_port_request_rgb_test();
 }
 
 static void __btn_press_start_callback(void* arg)

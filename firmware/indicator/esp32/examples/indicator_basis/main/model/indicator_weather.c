@@ -187,6 +187,9 @@ static void weather_task(void *arg)
 
         bool stale = view.has_forecast &&
                      (status != WEATHER_ONLINE || now - fetched_at_us >= WEATHER_STALE_US);
+        if (stale != view.stale) {
+            ESP_LOGI(TAG, "Forecast freshness=%s", stale ? "stale" : "fresh");
+        }
         dirty |= view.status != status || view.stale != stale;
         view.status = status;
         view.stale = stale;

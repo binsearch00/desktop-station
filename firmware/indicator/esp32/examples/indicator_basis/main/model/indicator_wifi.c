@@ -288,10 +288,19 @@ static void __ping_start(void)
         .on_ping_timeout = NULL,
         .on_ping_end = __ping_end
     };
-    esp_ping_handle_t ping;
-    esp_ping_new_session(&config, &cbs, &ping);
+    esp_ping_handle_t ping = NULL;
+    esp_err_t result = esp_ping_new_session(&config, &cbs, &ping);
+    if (result != ESP_OK) {
+        ESP_LOGW(TAG, "Network probe unavailable: %s", esp_err_to_name(result));
+        return;
+    }
     __g_ping_done = false;
-    esp_ping_start(ping);
+    result = esp_ping_start(ping);
+    if (result != ESP_OK) {
+        esp_ping_delete_session(ping);
+        __g_ping_done = true;
+        ESP_LOGW(TAG, "Network probe could not start: %s", esp_err_to_name(result));
+    }
 }
 
 // net check

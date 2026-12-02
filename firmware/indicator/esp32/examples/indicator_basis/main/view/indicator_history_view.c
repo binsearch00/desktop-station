@@ -4,6 +4,9 @@
 #include "esp_timer.h"
 #include <math.h>
 #include <time.h>
+#ifdef ESP_PLATFORM
+#include "lv_port.h"
+#endif
 
 #define COLOR_BACKGROUND 0x101418
 #define COLOR_PANEL 0x191F26
@@ -236,6 +239,9 @@ static void open_history(lv_event_t *event)
 {
     if (screen == NULL) {
         create_history_screen();
+#ifdef ESP_PLATFORM
+        lv_port_watch_screen(screen, "environment_history");
+#endif
     }
     lv_scr_load(screen);
     refresh_history(NULL);

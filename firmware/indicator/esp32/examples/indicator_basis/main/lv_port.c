@@ -44,6 +44,77 @@ static esp_err_t lv_port_tick_init(void);
 static void lvgl_task(void *args);
 static void lv_port_direct_mode_copy(void);
 
+static void log_page_loaded(lv_event_t *event)
+{
+    ESP_LOGI("ui_page", "loaded screen=%s", (const char *)lv_event_get_user_data(event));
+}
+
+void lv_port_watch_screen(lv_obj_t *screen, const char *name)
+{
+    lv_obj_add_event_cb(screen, log_page_loaded, LV_EVENT_SCREEN_LOADED, (void *)name);
+}
+
+#if !CONFIG_LCD_AVOID_TEAR
+#define RGB_TEST_DURATION_US (8LL * 1000000)
+static bool rgb_test_requested;
+static int64_t rgb_test_end_us;
+
+static void start_rgb_test(void)
+{
+    const board_res_desc_t *board = bsp_board_get_description();
+    const size_t width = board->LCD_WIDTH;
+    const size_t height = board->LCD_HEIGHT;
+    lv_disp_draw_buf_t *buffer = disp_drv.draw_buf;
+    if (board->LCD_IFACE != LCD_IFACE_RGB || sizeof(lv_color_t) != 2 ||
+        !buffer || !buffer->buf1 || buffer->size < width * height) {
+        ESP_LOGW(TAG, "RGB test unavailable for this display buffer");
+        return;
+    }
+
+    const lv_color_t colors[] = {
+        lv_color_hex(0xFF0000), lv_color_hex(0x00FF00),
+        lv_color_hex(0x0000FF), lv_color_hex(0xFFFF00),
+    };
+    const size_t bar_count = sizeof(colors) / sizeof(colors[0]);
+    lv_color_t *pixels = buffer->buf1;
+    for (size_t y = 0; y < height; ++y) {
+        for (size_t x = 0; x < width; ++x) {
+            pixels[y * width + x] = colors[x * bar_count / width];
+        }
+    }
+    bsp_lcd_flush(0, 0, width, height, pixels);
+    rgb_test_end_us = esp_timer_get_time() + RGB_TEST_DURATION_US;
+    ESP_LOGI(TAG, "RGB test pattern started");
+}
+
+static bool rgb_test_is_active(void)
+{
+    if (rgb_test_requested) {
+        rgb_test_requested = false;
+        start_rgb_test();
+    }
+    if (!rgb_test_end_us) {
+        return false;
+    }
+    if (esp_timer_get_time() < rgb_test_end_us) {
+        return true;
+    }
+    rgb_test_end_us = 0;
+    lv_obj_invalidate(lv_scr_act());
+    ESP_LOGI(TAG, "RGB test ended; normal display resumed");
+    return false;
+}
+#endif
+
+void lv_port_request_rgb_test(void)
+{
+#if !CONFIG_LCD_AVOID_TEAR
+    lv_port_sem_take();
+    rgb_test_requested = true;
+    lv_port_sem_give();
+#endif
+}
+
 void lv_port_init(void)
 {
     lv_init();
@@ -359,7 +430,13 @@ static void lvgl_task(void *args)
 {
     for (;;) {
         xSemaphoreTake(lvgl_mutex, portMAX_DELAY);
+#if !CONFIG_LCD_AVOID_TEAR
+        if (!rgb_test_is_active()) {
+            lv_task_handler();
+        }
+#else
         lv_task_handler();
+#endif
         xSemaphoreGive(lvgl_mutex);
         vTaskDelay(pdMS_TO_TICKS(LV_PORT_TASK_DELAY_MS));
     }
