@@ -1,13 +1,19 @@
 #include "host_status.h"
 #include "indicator_time.h"
 
+#include "esp_netif.h"
+#include "esp_netif_net_stack.h"
 #include "esp_timer.h"
+#include "lwip/etharp.h"
 #include "lwip/sockets.h"
 #include "mbedtls/md.h"
 #include <errno.h>
+#include <string.h>
 
 static const char *TAG = "station_host";
 static uint8_t host_key[32];
+static struct eth_addr sender_macs[2];
+static size_t sender_mac_count;
 
 static int hex_digit(char digit)
 {
@@ -39,7 +45,32 @@ static bool load_key(const char *hex)
     return true;
 }
 
-static bool valid_mac(const uint8_t *packet, size_t payload_size)
+static bool add_sender_mac(const char *text)
+{
+    if (!*text) {
+        return true;
+    }
+    if (strlen(text) != 3 * ETH_HWADDR_LEN - 1) {
+        return false;
+    }
+    struct eth_addr address;
+    for (size_t i = 0; i < ETH_HWADDR_LEN; ++i) {
+        const int high = hex_digit(text[3 * i]);
+        const int low = hex_digit(text[3 * i + 1]);
+        if (high < 0 || low < 0 || (i + 1 < ETH_HWADDR_LEN && text[3 * i + 2] != ':')) {
+            return false;
+        }
+        address.addr[i] = (uint8_t)(high * 16 + low);
+    }
+    const struct eth_addr zero = {0};
+    if ((address.addr[0] & 1) || memcmp(&address, &zero, sizeof(address)) == 0) {
+        return false;
+    }
+    sender_macs[sender_mac_count++] = address;
+    return true;
+}
+
+static bool valid_signature(const uint8_t *packet, size_t payload_size)
 {
     uint8_t expected[HOST_STATUS_MAC_SIZE];
     const mbedtls_md_info_t *hash = mbedtls_md_info_from_type(MBEDTLS_MD_SHA256);
@@ -52,6 +83,50 @@ static bool valid_mac(const uint8_t *packet, size_t payload_size)
         difference |= expected[i] ^ packet[payload_size + i];
     }
     return difference == 0;
+}
+
+struct sender_lookup {
+    esp_netif_t *station;
+    ip4_addr_t ip;
+};
+
+static esp_err_t check_sender_mac(void *context)
+{
+    const struct sender_lookup *sender = context;
+    struct netif *netif = esp_netif_get_netif_impl(sender->station);
+    if (!netif || !netif_is_up(netif) || ip4_addr_isany(netif_ip4_addr(netif)) ||
+        !ip4_addr_netcmp(&sender->ip, netif_ip4_addr(netif), netif_ip4_netmask(netif)) ||
+        ip4_addr_cmp(&sender->ip, netif_ip4_addr(netif)) ||
+        ip4_addr_isany(&sender->ip) || ip4_addr_ismulticast(&sender->ip) ||
+        ip4_addr_isbroadcast(&sender->ip, netif)) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    struct eth_addr *mac;
+    const ip4_addr_t *cached_ip;
+    if (etharp_find_addr(netif, &sender->ip, &mac, &cached_ip) >= 0) {
+        for (size_t i = 0; i < sender_mac_count; ++i) {
+            if (memcmp(mac->addr, sender_macs[i].addr, ETH_HWADDR_LEN) == 0) {
+                return ESP_OK;
+            }
+        }
+    }
+
+    // Populate or refresh ARP; only a later heartbeat can use the result.
+    etharp_request(netif, &sender->ip);
+    return ESP_ERR_NOT_FOUND;
+}
+
+static bool trusted_sender(const struct sockaddr_in *peer)
+{
+    if (!sender_mac_count) {
+        return true;
+    }
+    struct sender_lookup sender = {
+        .station = esp_netif_get_handle_from_ifkey("WIFI_STA_DEF"),
+        .ip = {.addr = peer->sin_addr.s_addr},
+    };
+    return sender.station && esp_netif_tcpip_exec(check_sender_mac, &sender) == ESP_OK;
 }
 
 static int open_host_socket(void)
@@ -83,6 +158,7 @@ static void host_link_task(void *arg)
     struct host_status status = {.configured = true};
     uint64_t last_timestamp = 0;
     int64_t last_received = 0;
+    esp_ip4_addr_t last_peer = {0};
     const int standard_size = HOST_STATUS_PAYLOAD_SIZE + HOST_STATUS_MAC_SIZE;
     const int quota_size = HOST_STATUS_QUOTA_PAYLOAD_SIZE + HOST_STATUS_MAC_SIZE;
     uint8_t packet[HOST_STATUS_QUOTA_PAYLOAD_SIZE + HOST_STATUS_MAC_SIZE + 1];
@@ -100,7 +176,10 @@ static void host_link_task(void *arg)
                 continue;
             }
         }
-        int length = recv(descriptor, packet, sizeof(packet), 0);
+        struct sockaddr_in peer;
+        socklen_t peer_length = sizeof(peer);
+        int length = recvfrom(descriptor, packet, sizeof(packet), 0,
+                              (struct sockaddr *)&peer, &peer_length);
         if (length < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR) {
             close(descriptor);
             descriptor = -1;
@@ -109,15 +188,22 @@ static void host_link_task(void *arg)
         bool was_online = status.online;
         bool had_quota = was_online && status.five_hour.available && status.weekly.available;
         struct timeval now;
+        struct host_status next;
+        uint64_t timestamp = last_timestamp;
         if ((length == standard_size || length == quota_size) &&
-            indicator_time_network_ready() && valid_mac(packet, length - HOST_STATUS_MAC_SIZE) &&
+            peer_length >= sizeof(peer) && peer.sin_family == AF_INET &&
+            indicator_time_network_ready() && valid_signature(packet, length - HOST_STATUS_MAC_SIZE) &&
             gettimeofday(&now, NULL) == 0 &&
             host_status_decode(packet, length - HOST_STATUS_MAC_SIZE,
                                (uint64_t)now.tv_sec * 1000 + now.tv_usec / 1000,
-                               &last_timestamp, &status)) {
+                               &timestamp, &next) &&
+            trusted_sender(&peer)) {
+            status = next;
+            last_timestamp = timestamp;
             last_received = received;
-            if (!was_online) {
-                ESP_LOGI(TAG, "Authenticated Mac status received");
+            if (!was_online || last_peer.addr != peer.sin_addr.s_addr) {
+                last_peer.addr = peer.sin_addr.s_addr;
+                ESP_LOGI(TAG, "Authenticated Mac status received from " IPSTR, IP2STR(&last_peer));
             }
             if (!had_quota && status.five_hour.available && status.weekly.available) {
                 ESP_LOGI(TAG, "Authenticated Codex quota received (5h and weekly)");
@@ -138,6 +224,15 @@ void indicator_host_link_init(void)
 {
     if (!load_key(CONFIG_STATION_HOST_LINK_KEY)) {
         return;
+    }
+    if (!add_sender_mac(CONFIG_STATION_HOST_LINK_MAC) ||
+        !add_sender_mac(CONFIG_STATION_HOST_LINK_ALT_MAC)) {
+        ESP_LOGW(TAG, "Invalid configured sender MAC; Mac link disabled");
+        return;
+    }
+    if (sender_mac_count) {
+        ESP_LOGI(TAG, "Checking same-subnet sender against %u configured MAC addresses",
+                 (unsigned)sender_mac_count);
     }
     if (xTaskCreate(host_link_task, "station_host", 6144, NULL, 4, NULL) != pdPASS) {
         ESP_LOGW(TAG, "Unable to start the Mac status task");

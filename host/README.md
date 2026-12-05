@@ -26,4 +26,14 @@ python3 host/bridge.py --target 192.168.1.25 --key-file work/v0.3/host-private/m
 
 UDP 消息通过 HMAC-SHA256 验证，Mac 单向发送到 D1S 的 UDP `44831`。`DSH1` 传输时间戳、三个利用率百分比和项目状态。启用额度时，`DSH2` 另传输 5 小时及每周窗口的剩余百分比与 UTC 重置时间。`0.3.3-dev` 两种心跳都能接收。固件验证时间窗口和递增时间戳，停止收到有效帧超过十五秒后清空显示。
 
+## 按网卡识别 Mac mini
+
+在 D1S 固件的本地构建配置中设置 `CONFIG_STATION_HOST_LINK_MAC`，填入 Mac mini 在当前局域网使用的网卡地址，格式为 `00:11:22:33:44:55`。同时使用有线和 Wi-Fi 时，第二个地址填入 `CONFIG_STATION_HOST_LINK_ALT_MAC`。两个字段留空时，沿用仅凭签名和时间戳验证的模式。
+
+启用后，D1S 先检查心跳签名和时间戳，再通过 IPv4 ARP 验证同网段发送端的 MAC。Mac mini 更换 IP 后，只要在同一网段使用已登记的网卡，D1S 就能在解析到邻居地址后继续接收。Wi-Fi 使用私有地址时，登记该网络上实际使用的地址。ARP 地址暂时不可用时，D1S 会请求解析并等待后续心跳。[ESP-IDF 网络接口文档](https://docs.espressif.com/projects/esp-idf/en/v5.1.1/esp32s3/api-reference/network/esp_netif.html)
+
+在 macOS 的终端中用 `ifconfig en0` 和 `ifconfig en1` 核对当前接口的 `ether` 值。受限环境可能对两张网卡都返回 `02:00:00:00:00:00`，该值不能用于本机配置。
+
+`bridge.py --target` 填的是 **D1S 的接收地址**。D1S 更换自己的 IP 后，需要把状态发送服务指向新的接收地址。
+
 [V0.3 开发记录](../docs/v0.3.md)

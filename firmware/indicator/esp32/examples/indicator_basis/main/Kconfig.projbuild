@@ -41,4 +41,20 @@ menu "Desktop Station"
             A locally generated hex key authenticates the UDP status messages.
             Leave empty to keep the receiver disabled.
 
+    config STATION_HOST_LINK_MAC
+        string "Mac status sender MAC address"
+        default ""
+        help
+            A same-subnet sender's Ethernet or Wi-Fi MAC address, in the form
+            00:11:22:33:44:55. The receiver checks the sender through IPv4 ARP
+            as well as authenticating each message. Leave both addresses
+            empty to use shared-key authentication alone.
+
+    config STATION_HOST_LINK_ALT_MAC
+        string "Optional second Mac status sender MAC address"
+        default ""
+        help
+            Set this to allow a second interface on the same Mac, for example
+            its Wi-Fi MAC when the first address is for Ethernet.
+
 endmenu
