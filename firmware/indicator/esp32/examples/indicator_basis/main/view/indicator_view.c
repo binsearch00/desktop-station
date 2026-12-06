@@ -21,6 +21,8 @@
 
 
 
+// 把后台事件接到具体的 LVGL 页面，同时把点击、扫描和设置请求发回后台。
+// 想跟踪一条读数如何上屏，可以从文件末尾的 __view_event_handler 入手。
 static const char *TAG = "view";
 
 static void clock_update(bool time_format_24)
@@ -302,8 +304,9 @@ static bool wifi_scan_pending;
 
 static void flush_wifi_requests(lv_timer_t *timer)
 {
-    // The view event task also takes the LVGL mutex. Never wait for its queue here.
+    // 这里运行时已持有 LVGL 锁。队列满时由定时器重试，避免卡住同样需要这把锁的事件消费者。
     if (pending_wifi_command) {
+        // 先把连接或忘记网络的请求放入队列，再放入待处理的扫描请求。
         bool joining = pending_wifi_command == VIEW_EVENT_WIFI_CONNECT;
         if (esp_event_post_to(view_event_handle, VIEW_EVENT_BASE, pending_wifi_command,
                               joining ? &pending_wifi_config : NULL,
@@ -788,6 +791,7 @@ void wifi_list_event_init(void)
 
 static void __view_event_handler(void* handler_args, esp_event_base_t base, int32_t id, void* event_data)
 {
+    // 事件任务和绘图任务都会操作 LVGL 对象，因此必须使用同一把锁。
     lv_port_sem_take();
     switch (id)
     {
@@ -806,6 +810,7 @@ static void __view_event_handler(void* handler_args, esp_event_base_t base, int3
             indicator_weather_view_update(event_data);
             break;
         case VIEW_EVENT_OUTDOOR_SAMPLE:
+            // 同一份样本分别交给历史曲线、首页读数和 About 固件信息。
             indicator_history_record_outdoor(event_data);
             indicator_outdoor_view_update(event_data);
             indicator_settings_view_update_outdoor(&((const struct outdoor_sample *)event_data)->firmware);

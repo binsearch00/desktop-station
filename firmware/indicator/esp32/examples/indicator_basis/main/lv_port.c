@@ -23,6 +23,7 @@
 #define LV_PORT_TASK_DELAY_MS           (5)
 
 
+// LVGL 与屏幕、触摸驱动的连接层。业务页面在 view 目录，这里管刷新时机和硬件回调。
 static char *TAG = "lvgl_port";
 static lv_disp_drv_t disp_drv;
 static lv_indev_t *indev_touchpad = NULL;
@@ -59,6 +60,7 @@ void lv_port_watch_screen(lv_obj_t *screen, const char *name)
 static bool rgb_test_requested;
 static int64_t rgb_test_end_us;
 
+// 四色条直接送入 LCD 驱动，用来区分屏幕驱动是否仍工作和正常界面是否能画出来。
 static void start_rgb_test(void)
 {
     const board_res_desc_t *board = bsp_board_get_description();
@@ -99,6 +101,7 @@ static bool rgb_test_is_active(void)
     if (esp_timer_get_time() < rgb_test_end_us) {
         return true;
     }
+    // 八秒后标记当前页需要重绘，避免正常界面接管后还保留自检图案。
     rgb_test_end_us = 0;
     lv_obj_invalidate(lv_scr_act());
     ESP_LOGI(TAG, "RGB test ended; normal display resumed");
@@ -109,6 +112,7 @@ static bool rgb_test_is_active(void)
 void lv_port_request_rgb_test(void)
 {
 #if !CONFIG_LCD_AVOID_TEAR
+    // 实体键回调只提交请求，由绘图任务接手，避免两个任务同时写显示缓冲。
     lv_port_sem_take();
     rgb_test_requested = true;
     lv_port_sem_give();

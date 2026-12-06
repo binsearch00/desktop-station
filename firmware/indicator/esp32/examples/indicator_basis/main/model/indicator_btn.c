@@ -44,6 +44,7 @@ static void __btn_click_callback(void* arg)
 
 static void __btn_double_click_callback(void* arg)
 {
+    // 双击用于显示诊断图。通过 LVGL 移植层申请，由绘图任务执行。
     ESP_LOGI("btn", "double click");
     lv_port_request_rgb_test();
 }
@@ -76,6 +77,7 @@ static void __btn_long_press_hold_callback(void* arg)
         }
 
     } else if( hold_cnt >= 10000  && !factory_reset_flag) {
+        // 原厂恢复流程先切到提示页，再由一次性定时器擦除设置并重启。
         ESP_LOGI("btn", "factory reset");
         factory_reset_flag = true;
         esp_event_post_to(view_event_handle, VIEW_EVENT_BASE, VIEW_EVENT_FACTORY_RESET, NULL, 0, portMAX_DELAY);

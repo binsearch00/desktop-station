@@ -19,6 +19,7 @@ enum outdoor_power_status {
     OUTDOOR_NOT_CHARGING = 4,
 };
 
+// V1 和 V2 未提供版本，V3 提供版本，V4 再加上日期。build_year 为 0 表示日期缺失。
 struct outdoor_firmware_version {
     bool available;
     uint8_t major;
@@ -30,6 +31,7 @@ struct outdoor_firmware_version {
     uint8_t build_day;
 };
 
+// 温度和湿度用百分之一单位的整数传输。received_us 是 D1S 自己记录的开机后微秒数。
 struct outdoor_sample {
     uint16_t sequence;
     int16_t temperature_centi_c;

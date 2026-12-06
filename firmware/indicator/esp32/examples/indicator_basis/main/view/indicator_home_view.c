@@ -33,6 +33,7 @@ static lv_obj_t *home_card(lv_obj_t *parent, lv_coord_t height, lv_coord_t verti
     return card;
 }
 
+// 首页负责拼卡片和安排顺序。各卡片的显示和失效样式在对应的 view 文件里处理。
 void indicator_home_view_init(void)
 {
     date_label = header_label(&lv_font_montserrat_16, 0xB3C5D4, 223, 29);

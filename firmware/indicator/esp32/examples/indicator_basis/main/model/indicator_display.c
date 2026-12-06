@@ -5,6 +5,7 @@
 #include "esp_timer.h"
 #include "nvs.h"
 
+// 管理亮度、背光开关和自动熄屏。屏幕内容的绘制和刷新由 lv_port.c 负责。
 #define DISPLAY_CFG_STORAGE  "display"
 
 #define LEDC_TIMER              LEDC_TIMER_0
@@ -89,6 +90,7 @@ static void __display_cfg_print(struct view_data_display *p_data )
 
 
 
+// 用 PWM 脉冲的占空比调亮度。占空比越高，背光每个周期亮着的时间越长。
 static void __lcd_bl_init(uint8_t brightness)
 {
     if(brightness > 99) {

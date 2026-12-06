@@ -11,6 +11,7 @@ struct firmware_labels {
     lv_obj_t *date;
 };
 
+// 设置页长期存在，About 页面按需创建。室外节点最近上报的数据单独保存，关掉页面后仍可再看。
 static struct firmware_labels outdoor_labels;
 static struct outdoor_firmware_version last_outdoor_firmware;
 static bool received_outdoor_sample;
@@ -63,7 +64,7 @@ static void return_to_settings(lv_event_t *event)
     if (about_closing || lv_scr_act() != about_screen) {
         return;
     }
-    // A second load of Settings could make auto-delete treat it as the old screen.
+    // 快速双点 Back 只处理一次，否则 LVGL 的自动删除可能把常驻设置页当成旧页面释放。
     about_closing = true;
     lv_scr_load_anim(ui_screen_setting, LV_SCR_LOAD_ANIM_OVER_TOP, 200, 0, true);
 }
@@ -148,6 +149,7 @@ static void open_about(lv_event_t *event)
 
 void indicator_settings_view_init(const char *version, const char *date)
 {
+    // 这两个指针来自固件内嵌的应用描述，开机后始终有效。
     d1s_version = version;
     d1s_date = date;
     place_card(ui_setting_wifi, 28, 130);
@@ -170,6 +172,7 @@ void indicator_settings_view_init(const char *version, const char *date)
 
 void indicator_settings_view_update_outdoor(const struct outdoor_firmware_version *version)
 {
+    // 先复制事件中的数据，即使 About 此刻关闭，下次打开也能显示最近一次上报。
     last_outdoor_firmware = *version;
     received_outdoor_sample = true;
     if (!about_screen) {

@@ -185,7 +185,7 @@ lv_anim_start(&PropertyAnimation_1);
 
 static void change_screen_from_gesture(lv_obj_t *target, lv_scr_load_anim_t animation)
 {
-    // Stop the same touch from clicking a card when the finger is released.
+    // 识别成滑动后先忽略这次触摸直到抬手，避免同一个手势切页后又被当成卡片点击。
     lv_indev_wait_release(lv_indev_get_act());
     _ui_screen_change(target, animation, 200, 0);
 }

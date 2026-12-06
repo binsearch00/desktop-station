@@ -2,6 +2,7 @@
 
 #include <string.h>
 
+// BLE 广播可包含多个字段。只解析匹配室外节点 UUID 的 Service Data，字段表见节点 README。
 enum {
     SERVICE_DATA_128 = 0x21,
     SAMPLE_V1_SIZE = 7,
@@ -34,6 +35,7 @@ static void decode_power(struct outdoor_sample *sample, uint8_t level, uint8_t p
     }
 }
 
+// 两字节依次容纳年份偏移、月份和日期。无效日期只影响 About，温湿度样本仍可使用。
 static void decode_build_date(struct outdoor_firmware_version *firmware, uint16_t packed)
 {
     static const uint8_t days_in_month[] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
@@ -53,6 +55,7 @@ static void decode_build_date(struct outdoor_firmware_version *firmware, uint16_
 
 bool outdoor_sample_decode(const uint8_t *advertisement, size_t size, struct outdoor_sample *sample)
 {
+    // V1 只有读数，V2 增加供电，V3 和 V4 依次增加固件版本与日期。长度必须符合相应版本。
     static const uint8_t version_sizes[] = {
         0, SAMPLE_V1_SIZE, SAMPLE_V2_SIZE, SAMPLE_V3_SIZE, SAMPLE_V4_SIZE,
     };
@@ -84,6 +87,7 @@ bool outdoor_sample_decode(const uint8_t *advertisement, size_t size, struct out
             if (protocol == 2) {
                 decode_power(sample, data[7], data[8]);
             } else if (protocol >= 3) {
+                // V3 起电源状态只占低三位，剩下五位与下一个字节拼出固件版本。
                 decode_power(sample, data[7], data[8] & 0x07);
                 uint16_t version = ((uint16_t)(data[8] >> 3) << 8) | data[9];
                 sample->firmware = (struct outdoor_firmware_version){

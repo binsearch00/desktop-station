@@ -1,5 +1,6 @@
 #include "environment_history.h"
 
+// 最近一小时数据用 60 个槽循环保存。每项指标每分钟保留该分钟最后一次有效读数。
 #define SECONDS_PER_MINUTE 60
 #define MICROSECONDS_PER_SECOND 1000000LL
 #define MICROSECONDS_PER_MINUTE 60000000LL
@@ -11,6 +12,7 @@ _Static_assert(offsetof(struct environment_history_snapshot, values[HISTORY_CO2]
                "NVS history v1 must be a prefix of v2");
 _Static_assert(sizeof(struct environment_history_snapshot) == 736, "NVS history format v2");
 
+// 采样按开机时间分分钟，避免校时跳变导致漏槽。写入或对齐快照时，再把分钟边界换成绝对时间。
 static int64_t current_minute_epoch(int64_t now_us, int64_t epoch)
 {
     return epoch - (now_us / MICROSECONDS_PER_SECOND) % SECONDS_PER_MINUTE;
@@ -43,6 +45,7 @@ bool environment_history_decode_snapshot(struct environment_history_snapshot *sn
         snapshot->end_epoch < MIN_VALID_EPOCH) {
         return false;
     }
+    // V1 已存的温湿度位于 V2 的开头。V2 增加的 CO₂ 和 VOC 先补成缺测。
     for (int s = HISTORY_CO2; s < HISTORY_SERIES_COUNT; ++s) {
         for (int i = 0; i < ENVIRONMENT_HISTORY_MINUTES; ++i) {
             snapshot->values[s][i] = ENVIRONMENT_HISTORY_MISSING;
@@ -66,6 +69,7 @@ void environment_history_read(const struct environment_history *history,
             offset = (elapsed + SECONDS_PER_MINUTE / 2) / SECONDS_PER_MINUTE;
         }
     }
+    // 先用本次开机的读数，再用对齐后的快照填补空位。两边都没数据就保留缺测标记。
     for (int i = 0; i < ENVIRONMENT_HISTORY_MINUTES; ++i) {
         values[i] = ENVIRONMENT_HISTORY_MISSING;
         int64_t minute = first + i;

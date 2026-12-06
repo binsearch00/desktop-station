@@ -95,6 +95,7 @@ static int axis_value(enum environment_history_series series, int value)
     }
 }
 
+// 横轴是最近 60 分钟。把缺测值换成 LVGL 的空点，曲线会在该处断开。
 static bool update_chart(struct trend_chart *trend, enum environment_history_series first_series,
                          int64_t now_us, int64_t epoch)
 {
@@ -170,6 +171,7 @@ static void return_home(lv_event_t *event)
     lv_scr_load(home_screen);
 }
 
+// 两个标签页共用两张图。切到空气质量时，每张图只显示一条序列。
 static void select_mode(bool show_air)
 {
     air_quality = show_air;
@@ -235,6 +237,7 @@ static void create_history_screen(void)
     lv_timer_create(refresh_history, 5000, NULL);
 }
 
+// 第一次点首页 Outdoor 才创建图表。离开后保留对象，定时器仅在此页可见时更新。
 static void open_history(lv_event_t *event)
 {
     if (screen == NULL) {

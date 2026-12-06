@@ -17,6 +17,7 @@
 #define WIFI_CONNECTED_BIT BIT0
 #define WIFI_FAIL_BIT      BIT1
 
+// Wi-Fi 驱动报告连接变化，界面发送扫描和连接请求，后台任务负责扫描和周期性重连。
 struct indicator_wifi
 {
     struct view_data_wifi_st  st;
@@ -39,6 +40,7 @@ static EventGroupHandle_t __wifi_event_group;
 
 static const char *TAG = "wifi-model";
 
+// 读写时都复制一份状态，调用方不用在拿着锁的情况下处理界面或网络操作。
 static void __wifi_st_set( struct view_data_wifi_st *p_st )
 {
     xSemaphoreTake(__g_data_mutex, portMAX_DELAY);
@@ -269,9 +271,7 @@ static void __indicator_wifi_task(void *p_arg)
         __wifi_st_get(&st);
 
         if (!st.is_connected && _g_wifi_model.is_cfg && !st.is_connecting) {
-            // Periodically check the wifi connection status
-
-            // 5min retry connect 
+            // 驱动的立即重试用完后，用后台循环计数延后再次启动 Wi-Fi。
             if( _g_wifi_model.wifi_reconnect_cnt > 5 ) {
                 ESP_LOGI(TAG, " Wifi reconnect...");
                 _g_wifi_model.wifi_reconnect_cnt =0;
@@ -295,6 +295,7 @@ static void __view_event_handler(void* handler_args, esp_event_base_t base, int3
     switch (id)
     {
         case VIEW_EVENT_WIFI_LIST_REQ:
+            // 唤醒后台扫描，避免在处理界面事件的任务里等待扫描完成。
             atomic_store(&wifi_scan_requested, true);
             xSemaphoreGive(__g_wifi_wake);
             break;

@@ -23,6 +23,7 @@ static void update_label(lv_obj_t *label, const char *text)
     }
 }
 
+// 按传感器类型保存最后一条样本。显示时再判断它是有效、预热中还是已经过期。
 static void render_measurement(enum sensor_data_type type, int64_t now_us)
 {
     static const char *const units[SENSOR_DATA_COUNT] = {

@@ -1,6 +1,7 @@
 #include "indicator_storage.h"
 #include "nvs_flash.h"
 
+// NVS 是 Flash 上的键值存储。调用方以独立的键保存设置和历史快照，重启后可按键取回。
 #define STORAGE_NAMESPACE "indicator"
 
 int indicator_storage_init(void)

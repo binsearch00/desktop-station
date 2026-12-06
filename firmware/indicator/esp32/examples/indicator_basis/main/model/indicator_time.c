@@ -23,12 +23,14 @@ static SemaphoreHandle_t       __g_data_mutex;
 static esp_timer_handle_t   view_update_timer_handle;
 static atomic_bool manual_time_set;
 
+// 网络任务需要一个合理的日历时间，才能校验证书有效期和 Mac 心跳时间戳。
 bool indicator_time_network_ready(void)
 {
     // A cold start begins at the Unix epoch, before TLS dates can be checked.
     return time(NULL) >= 1577836800;
 }
 
+// 手动设时也能显示时钟。网络任务另外检查当前时间是否达到可用门槛。
 bool indicator_time_display_ready(void)
 {
     return atomic_load(&manual_time_set) || indicator_time_network_ready();
@@ -107,6 +109,7 @@ static void __time_zone_set(struct view_data_time_cfg *p_cfg)
         int offset = p_cfg->zone + (p_cfg->daylight ? 1 : 0);
         snprintf(zone, sizeof(zone), "UTC%+d", -offset);
     }
+    // 系统时钟仍保存 UTC。TZ 只决定 localtime_r 等函数把 UTC 转成哪一个本地时间。
     setenv("TZ", zone, 1);
     tzset();
 }
@@ -125,6 +128,7 @@ static void __time_cfg(struct view_data_time_cfg *p_cfg, bool set_time)
     }
 }
 
+// 定时器每秒检查一次，只有分钟、格式或就绪状态变化时才通知首页。
 static void __time_view_update_callback(void* arg)
 {
     static time_t last_minute = -1;

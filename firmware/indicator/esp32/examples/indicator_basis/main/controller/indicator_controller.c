@@ -18,6 +18,7 @@
  *  STATIC VARIABLES
  **********************/
 
+// 原厂设置页的交互回调。保存时把控件中的选项打包成事件，再由时钟或背光模块应用。
 static const char *TAG = "controller";
 
 

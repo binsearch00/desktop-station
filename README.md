@@ -22,3 +22,9 @@ V0.0 已建立可复现的原厂源码和编译基线，完成 ESP32-S3 实机�
 - [V0.0 开发记录](docs/v0.0.md)包含工具链、实机验证与恢复结果。
 
 Mac 本地的工具链、构建目录和实机恢复备份存放于 `work/`。
+
+## 从哪里读代码
+
+1. 从 D1S 的 [main.c](firmware/indicator/esp32/examples/indicator_basis/main/main.c) 看开机顺序。它先准备屏幕和事件队列，再由 [indicator_model.c](firmware/indicator/esp32/examples/indicator_basis/main/model/indicator_model.c) 启动采集、网络和时钟。
+2. 选一条数据跟到底。[室外节点程序](firmware/outdoor-sensor/outdoor-node/outdoor-node.ino) 采样并广播，[D1S 的 BLE 接收任务](firmware/indicator/esp32/examples/indicator_basis/main/model/indicator_outdoor_ble.c) 收包后发送 `VIEW_EVENT_OUTDOOR_SAMPLE`。[界面事件处理](firmware/indicator/esp32/examples/indicator_basis/main/view/indicator_view.c) 用同一份数据更新首页、历史和 About。
+3. 看 Mac 联动时，从 [bridge.py](host/bridge.py) 的发送循环开始。它汇总本机指标、[Codex 项目状态](host/codex_status.py)和[额度](host/codex_quota.py)，再发给 [D1S 的心跳接收任务](firmware/indicator/esp32/examples/indicator_basis/main/model/indicator_host_link.c)。

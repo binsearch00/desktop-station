@@ -6,6 +6,7 @@
 #include <math.h>
 #include <time.h>
 
+// 这是历史数据的设备接口。environment_history.c 管理时间槽和快照结构，本文件负责并发和存储。
 #define HISTORY_KEY "env-trend-v2"
 #define LEGACY_HISTORY_KEY "env-trend-v1"
 #define CHECKPOINT_INTERVAL_US (10LL * 60 * 1000000)
@@ -105,6 +106,7 @@ void indicator_history_checkpoint(void)
         return;
     }
 
+    // 先在锁内生成一份一致的快照。写 Flash 时释放锁，让新样本可以继续进来。
     int64_t epoch = time(NULL);
     portENTER_CRITICAL(&history_lock);
     uint32_t snapshot_revision = history_revision;
@@ -124,6 +126,7 @@ void indicator_history_checkpoint(void)
     portENTER_CRITICAL(&history_lock);
     saved = staging;
     portEXIT_CRITICAL(&history_lock);
+    // 只把本次快照对应的序号记为已保存，写入期间到达的新样本会留到下次。
     committed_revision = snapshot_revision;
     ESP_LOGI(TAG, "History snapshot saved");
 }

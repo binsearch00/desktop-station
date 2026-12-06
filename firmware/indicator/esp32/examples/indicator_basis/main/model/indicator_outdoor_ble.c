@@ -9,6 +9,7 @@
 #include "nimble/nimble_port.h"
 #include "nimble/nimble_port_freertos.h"
 
+// D1S 被动监听 XIAO 的 BLE 广播。温湿度、供电和固件信息通过同一个样本事件交给界面。
 static const char *TAG = "outdoor_ble";
 static struct outdoor_sample last_sample;
 static ble_addr_t source_address;
@@ -29,6 +30,7 @@ static int on_gap_event(struct ble_gap_event *event, void *arg)
     }
 
     const struct ble_gap_disc_desc *report = &event->disc;
+    // 有配置时只收指定地址。没有配置时，第一次成功上报的节点在本次开机内一直保留。
     if ((address_configured && memcmp(configured_address, report->addr.val, sizeof(configured_address))) ||
         (last_sample.received_us && ble_addr_cmp(&source_address, &report->addr) != 0)) {
         return 0;
@@ -40,11 +42,13 @@ static int on_gap_event(struct ble_gap_event *event, void *arg)
 
     int64_t now = esp_timer_get_time();
     bool fresh = outdoor_sample_is_fresh(&last_sample, now);
+    // XIAO 会多次广播同一次采样。重复包不刷新年龄，避免旧读数一直显示在线。
     if (last_sample.received_us && sample.sequence == last_sample.sequence) {
         return 0;
     }
 
     sample.received_us = now;
+    // 蓝牙回调不能等待界面队列。若入队失败，后续重复包仍有机会补送本次样本。
     if (esp_event_post_to(view_event_handle, VIEW_EVENT_BASE, VIEW_EVENT_OUTDOOR_SAMPLE,
                           &sample, sizeof(sample), 0) != ESP_OK) {
         return 0;
@@ -102,6 +106,7 @@ void indicator_outdoor_ble_init(void)
             ESP_LOGW(TAG, "Invalid CONFIG_STATION_OUTDOOR_BLE_ADDRESS; outdoor scan disabled");
             return;
         }
+        // 菜单与串口日志按常用顺序写 MAC，NimBLE 的地址字节顺序与之相反。
         for (size_t i = 0; i < sizeof(address); ++i) {
             configured_address[i] = address[sizeof(address) - 1 - i];
         }

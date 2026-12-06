@@ -13,6 +13,7 @@ import time
 STATE_DIR = Path(__file__).resolve().parents[1] / "work/v0.3/codex-events"
 
 
+# 这些整数会随 UDP 心跳发给 D1S，需与 host_status.h 的枚举保持一致。
 class CodexState(IntEnum):
     UNKNOWN = 0
     IDLE = 1
@@ -70,6 +71,7 @@ def record_hook(payload, directory=STATE_DIR):
     if event == "PostToolUse" and tool_reported_error(payload):
         state = CodexState.TOOL_ERROR
     directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    # 每个会话留一份最近状态。临时文件写好再替换，发送器不会读到半份 JSON。
     filename = hashlib.sha256(session.encode()).hexdigest() + ".json"
     with tempfile.NamedTemporaryFile(mode="w", dir=directory, delete=False) as file:
         temporary = Path(file.name)
@@ -82,6 +84,7 @@ def record_hook(payload, directory=STATE_DIR):
 
 
 def summarize(directory=STATE_DIR, now=None):
+    # 首页只有一条 Codex 状态。待审批优先于活跃任务，其次取最新事件，最后才显示长时间无活动的任务。
     now = time.time() if now is None else now
     recent = []
     quiet_run = False

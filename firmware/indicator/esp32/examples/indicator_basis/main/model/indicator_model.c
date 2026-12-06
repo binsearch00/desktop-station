@@ -10,12 +10,15 @@
 #include "host_status.h"
 #include "outdoor_sample.h"
 
+// 这里是各后台功能的启动清单。改天气、传感器或 Mac 联动时，从对应的 init 函数追下去。
 int indicator_model_init(void)
 {
+    // 先打开本地设置存储并恢复历史，再让传感器开始上报新读数。
     indicator_storage_init();
     indicator_history_restore();
     indicator_outdoor_ble_init();
     indicator_sensor_init();
+    // Wi-Fi 先建立系统网络事件循环，后面的时钟和定位模块在这里注册联网事件。
     indicator_wifi_init();
     indicator_time_init();
     indicator_weather_init();

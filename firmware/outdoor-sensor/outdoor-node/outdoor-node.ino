@@ -4,6 +4,7 @@
 #include <math.h>
 #include <nrf_soc.h>
 
+// 室外节点入口。SHT40 经 I²C 提供温湿度，XIAO 每轮采样后短时间广播，D1S 只需监听。
 namespace {
 constexpr uint8_t kSensorAddress = 0x44;
 constexpr unsigned long kSampleIntervalMs = 10000;
@@ -30,6 +31,7 @@ constexpr uint8_t kServiceUuid[] = {
 static_assert(2 + sizeof(kServiceUuid) + kSampleSize <= BLE_GAP_ADV_SET_DATA_SIZE_MAX,
               "Service data must fit a legacy BLE advertisement");
 
+// 日期是编译器提供的 __DATE__，通电后即使没有网络或校时，也能照常广播。
 uint16_t encodeBuildDate(const char *date) {
   static const char *const months[] = {
       "Jan", "Feb", "Mar", "Apr", "May", "Jun",
@@ -72,6 +74,7 @@ void writeLe16(uint8_t *dest, uint16_t value) {
   dest[1] = static_cast<uint8_t>(value >> 8);
 }
 
+// 这里读的是 USB 供电引脚 VBUS。它只能说明接没接 USB，不能判断电池是否正在充电。
 uint8_t usbPowerStatus() {
   uint32_t status;
   if (sd_power_usbregstatus_get(&status) != NRF_SUCCESS) {
@@ -124,10 +127,12 @@ void loop() {
     humidity = constrain(humidity, 0.0f, 100.0f);
     int16_t centiC = static_cast<int16_t>(lroundf(temperature * 100.0f));
     uint16_t centiRh = static_cast<uint16_t>(lroundf(humidity * 100.0f));
+    // 同一组传感器读数在本轮广播中使用同一个序号，D1S 用它去掉重复包。
     ++sequence;
 
     bool sent = false;
     if (bleReady) {
+      // 先放 128 位服务 UUID，再放按协议排列的读数。D1S 用对应的 outdoor_sample_decode 解包。
       uint8_t data[sizeof(kServiceUuid) + kSampleSize];
       memcpy(data, kServiceUuid, sizeof(kServiceUuid));
       uint8_t *sample = data + sizeof(kServiceUuid);
@@ -165,6 +170,7 @@ void loop() {
       Serial.println(sent ? "ok" : "error");
     }
   }
+  // 本轮已经花在采样和广播上的时间也算入 10 秒周期。
   const unsigned long elapsed = millis() - cycleStarted;
   if (elapsed < kSampleIntervalMs) {
     delay(kSampleIntervalMs - elapsed);

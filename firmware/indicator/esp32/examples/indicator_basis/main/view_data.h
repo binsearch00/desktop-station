@@ -104,6 +104,7 @@ struct view_data_sensor_history_data
     float week_max;
 };
 
+// 这是 D1S 内部的事件清单。每个事件对应一种数据结构，由发送方与接收方共同约定。
 enum {
     VIEW_EVENT_SCREEN_START = 0,  // uint8_t, enum start_screen, which screen when start
 

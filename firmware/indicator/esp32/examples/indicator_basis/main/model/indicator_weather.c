@@ -11,6 +11,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 
+// 从 Open-Meteo 读取三天预报。此任务管理选址、联网、重试和缓存，解析规则在 weather_forecast.c。
 #define WEATHER_RESPONSE_SIZE 4096
 #define WEATHER_REFRESH_US (30LL * 60 * 1000000)
 #define WEATHER_RETRY_US (60LL * 1000000)
@@ -49,6 +50,7 @@ static bool station_has_ip(void)
            esp_netif_get_ip_info(station, &address) == ESP_OK && address.ip.addr != 0;
 }
 
+// HTTP 正文可能分几次到达。先拼入有限长的缓冲区，完整性通过后再交给 JSON 解析。
 static esp_err_t append_response(esp_http_client_event_t *event)
 {
     struct weather_response *response = event->user_data;
@@ -140,6 +142,7 @@ static void weather_task(void *arg)
     }
 
     while (true) {
+        // 固定配置先提供地点，自动定位可随后替换。经纬度变化时，旧城市预报应立即清掉。
         struct weather_location detected;
         if (location_queue != NULL && xQueueReceive(location_queue, &detected, 0) == pdTRUE) {
             if (!have_location || view.location.latitude != detected.latitude ||
@@ -185,6 +188,7 @@ static void weather_task(void *arg)
             }
         }
 
+        // 失联或请求失败时，保留本次开机同一地点最后一次成功的预报，并标注缓存状态。
         bool stale = view.has_forecast &&
                      (status != WEATHER_ONLINE || now - fetched_at_us >= WEATHER_STALE_US);
         if (stale != view.stale) {

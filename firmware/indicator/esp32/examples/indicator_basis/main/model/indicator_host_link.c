@@ -11,6 +11,7 @@
 #include <errno.h>
 #include <string.h>
 
+// 接收 host/bridge.py 的 UDP 心跳。认证、时间校验和可选的网卡核对通过后才更新首页。
 static const char *TAG = "station_host";
 static uint8_t host_key[32];
 static struct eth_addr sender_macs[2];
@@ -51,6 +52,7 @@ static bool add_sender_mac(const char *text, const char *setting)
     return true;
 }
 
+// 发送端和接收端用同一密钥为负载计算 HMAC。比较时遍历全部字节，避免提前退出。
 static bool valid_signature(const uint8_t *packet, size_t payload_size)
 {
     uint8_t expected[HOST_STATUS_MAC_SIZE];
@@ -71,6 +73,7 @@ struct sender_lookup {
     ip4_addr_t ip;
 };
 
+// 发送端 IP 可变化。这里在 lwIP 网络线程中查同网段 IP 对应的 ARP 缓存，并核对登记的网卡。
 static esp_err_t check_sender_mac(void *context)
 {
     const struct sender_lookup *sender = context;
@@ -165,11 +168,13 @@ static void host_link_task(void *arg)
             close(descriptor);
             descriptor = -1;
         }
+        // 用本机开机后的时间算离线间隔，避免校时改变超时判断。
         int64_t received = esp_timer_get_time();
         bool was_online = status.online;
         bool had_quota = was_online && status.five_hour.available && status.weekly.available;
         struct timeval now;
         struct host_status next;
+        // 先在临时变量中解析。若后续的网卡校验失败，不让这个包推进已接收的时间戳。
         uint64_t timestamp = last_timestamp;
         if ((length == standard_size || length == quota_size) &&
             peer_length >= sizeof(peer) && peer.sin_family == AF_INET &&

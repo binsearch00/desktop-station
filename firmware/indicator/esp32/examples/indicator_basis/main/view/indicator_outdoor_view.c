@@ -69,6 +69,7 @@ static void show_unavailable(const char *status)
     showing_live = false;
 }
 
+// 失联时没有新的 BLE 事件，因此需要定时器主动把首页读数切到失效状态。
 static void expire_readings(lv_timer_t *timer)
 {
     if (showing_live && !outdoor_sample_is_fresh(&latest, esp_timer_get_time())) {

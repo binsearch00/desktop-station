@@ -97,6 +97,7 @@ void indicator_host_view_init(lv_obj_t *card)
     indicator_host_view_update(&initial);
 }
 
+// 主机可在线而 Codex 没有近期数据。分别显示联动状态、项目状态和额度。
 void indicator_host_view_update(const struct host_status *status)
 {
     bool online = status->online;

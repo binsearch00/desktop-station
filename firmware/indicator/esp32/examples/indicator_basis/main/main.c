@@ -29,6 +29,7 @@ ESP_EVENT_DEFINE_BASE(VIEW_EVENT_BASE);
 esp_event_loop_handle_t view_event_handle;
 
 
+// D1S 固件的入口。先把显示和事件队列准备好，再启动可能立即上报数据的后台任务。
 void app_main(void)
 {
     ESP_LOGI("", SENSECAP, esp_app_get_description()->version, __DATE__, __TIME__);
@@ -37,6 +38,7 @@ void app_main(void)
     lv_port_init();
 
 
+    // 采集任务把读数送进这条队列，界面任务可以按顺序处理，不必直接访问各个驱动。
     esp_event_loop_args_t view_event_task_args = {
         .queue_size = 10,
         .task_name = "view_event_task",
@@ -57,6 +59,7 @@ void app_main(void)
 
     static char buffer[128];    /* Make sure buffer is enough for `sprintf` */
     while (1) {
+        // 在主任务检查是否该写历史快照，避免触摸或绘图回调等待 Flash 写入。
         indicator_history_checkpoint();
         // sprintf(buffer, "   Biggest /     Free /    Total\n"
         //         "\t  DRAM : [%8d / %8d / %8d]\n"

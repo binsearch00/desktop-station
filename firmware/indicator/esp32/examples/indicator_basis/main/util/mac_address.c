@@ -17,6 +17,7 @@ int hex_digit(char digit)
     return -1;
 }
 
+// 把配置中的 AA:BB:CC:DD:EE:FF 文本转换成六个字节，供 BLE 和 Mac 联动共用。
 bool parse_mac_address(const char *text, uint8_t address[MAC_ADDRESS_BYTES])
 {
     if (strlen(text) != 3 * MAC_ADDRESS_BYTES - 1) {

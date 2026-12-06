@@ -158,7 +158,7 @@ static void draw_direction_icon(lv_event_t *event)
     line.width = 2;
     line.round_start = 1;
     line.round_end = 1;
-    // North is up. Rotate clockwise toward the direction the wind comes from.
+    // 箭头朝向风来自的方向，以北为上，角度按顺时针增加。
     const lv_point_t pivot = {7, 7};
     lv_point_t arrow[] = {{7, 12}, {7, 2}, {3, 6}, {7, 2}, {11, 6}};
     for (size_t i = 0; i < sizeof(arrow) / sizeof(arrow[0]); ++i) {
@@ -189,6 +189,7 @@ static void update_icon(lv_obj_t *icon, bool visible)
     }
 }
 
+// 每列对应一天。天气代码决定图标，风速同时显示风级，静风时隐藏风向箭头。
 static void update_forecast_column(struct forecast_column *column, const struct weather_day *day)
 {
     static const char *directions[] = {"N", "NE", "E", "SE", "S", "SW", "W", "NW"};

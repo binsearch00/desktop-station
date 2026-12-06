@@ -16,11 +16,13 @@ from codex_status import CodexState, summarize
 from codex_quota import QuotaPoller
 
 PORT = 44831
+# 网络字节序与 D1S 的 host_status.c 对应。两种报文由 DSH1 和 DSH2 区分。
 FORMAT = struct.Struct("!4sQ4B")
 QUOTA_FORMAT = struct.Struct("!BIBI")
 
 
 def pack_status(key, timestamp_ms, cpu, memory, disk, codex, quota=None):
+    # 先拼接指标和可选额度，最后附加 HMAC。D1S 会用同一密钥核对负载。
     version = b"DSH1" if quota is None else b"DSH2"
     payload = FORMAT.pack(version, timestamp_ms, cpu, memory, disk, codex)
     if quota is not None:
@@ -57,6 +59,7 @@ def main():
     if len(key) != 32:
         parser.error("key file must contain 32 bytes represented as hex")
 
+    # 额度请求有网络等待，放在独立线程里，CPU 等读数仍约每五秒发送一次。
     quota = None
     if args.codex_command:
         quota = QuotaPoller(args.codex_command.resolve())
@@ -70,6 +73,7 @@ def main():
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as transport:
         while True:
             codex = summarize()
+            # 旧固件认识 Running。只有显式启用扩展状态时才发送新枚举值。
             if codex == CodexState.RUNNING_QUIET and not args.codex_quiet_status:
                 codex = CodexState.RUNNING
             packet = pack_status(key, time.time_ns() // 1000000, *measure(), codex,

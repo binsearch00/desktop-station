@@ -14,6 +14,7 @@ REQUEST_TIMEOUT = 20
 
 
 def parse_quota(result):
+    # 以窗口分钟数识别五小时和每周额度，避免假设 primary 和 secondary 总按同样顺序出现。
     buckets = result.get("rateLimitsByLimitId")
     if isinstance(buckets, dict) and "codex" in buckets:
         bucket = buckets["codex"]
@@ -53,6 +54,7 @@ def read_quota(executable):
         try:
             process.stdin.write(json.dumps(initialize).encode() + b"\n")
             process.stdin.flush()
+            # 子进程按行发送 JSON。一次读取可能截在半行中间，留到下一次再拼完整。
             deadline = time.monotonic() + REQUEST_TIMEOUT
             pending = b""
             with selectors.DefaultSelector() as selector:
@@ -105,6 +107,7 @@ class QuotaPoller:
             print("Desktop Station could not refresh Codex quota", flush=True)
 
     def current(self):
+        # 缓存年龄用单调时钟计算，API 给的重置点用实际 UTC 时间戳比较。
         fetched_at, quota = self.sample
         if fetched_at is None or time.monotonic() - fetched_at >= MAX_AGE_SECONDS:
             return EMPTY_QUOTA

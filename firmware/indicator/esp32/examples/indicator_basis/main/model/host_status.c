@@ -2,6 +2,7 @@
 
 #include <string.h>
 
+// 每个额度窗口用 1 字节剩余百分比和 4 字节重置时间表示。255 加零时间代表没有数据。
 static bool decode_window(const uint8_t *bytes, struct host_quota_window *window)
 {
     uint32_t resets_at = 0;
@@ -22,6 +23,7 @@ static bool decode_window(const uint8_t *bytes, struct host_quota_window *window
     return true;
 }
 
+// DSH1 带主机指标和 Codex 状态，DSH2 再带两个额度窗口。这一层只解码，HMAC 已由外层核对。
 bool host_status_decode(const uint8_t *payload, size_t size, uint64_t now_ms,
                         uint64_t *last_timestamp, struct host_status *status)
 {

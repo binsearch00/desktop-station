@@ -6,6 +6,8 @@
 #include<stdlib.h>
 #include "time.h"
 
+// RP2040 经 UART 上报室内读数。这里同时维护原厂详情页的小时和日统计。
+// 首页与最近一小时曲线从 VIEW_EVENT_SENSOR_DATA 取得样本，后者由 indicator_history.c 维护。
 #define SENSOR_HISTORY_DATA_DEBUG  0
 
 
@@ -583,6 +585,7 @@ static void __sensor_present_data_update(struct sensor_present_data *p_data, flo
     xSemaphoreGive(__g_data_mutex);
 }
 
+// 一个有效的串口帧在这里变成带接收时间的样本。VOC 预热仍要通知界面，但不计入统计。
 static void publish_indoor_sample(struct indoor_sample *sample)
 {
     static struct sensor_present_data *const history[SENSOR_DATA_COUNT] = {
@@ -643,6 +646,7 @@ static int __cmd_send(uint8_t cmd, void *p_data, uint8_t len)
     return -1;
 }
 
+// UART 一次读出的字节可能包含半帧或多帧。保存解析状态，跨多次读取拼出完整帧。
 static void esp32_rp2040_comm_task(void *arg)
 {
     uart_config_t uart_config = {

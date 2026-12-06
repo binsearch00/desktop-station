@@ -4,6 +4,7 @@
 #include <math.h>
 #include <string.h>
 
+// 这一层只认原厂串口协议，不访问 UART 或界面，便于在电脑上单独验证解析。
 #define INDOOR_STALE_US (30LL * 1000000)
 
 // These are the original RP2040 wire IDs. B3/B4 carry the Grove AHT20 readings.
@@ -14,6 +15,7 @@ enum indoor_packet_type {
     PACKET_VOC_INDEX = 0xb5,
 };
 
+// 帧内第一个字节标识传感器，后四个字节按小端序保存一个 32 位浮点值。
 static bool decode_sample(const uint8_t *packet, struct indoor_sample *sample)
 {
     _Static_assert(sizeof(float) == 4, "RP2040 samples use binary32");
@@ -50,6 +52,7 @@ static bool decode_sample(const uint8_t *packet, struct indoor_sample *sample)
     return true;
 }
 
+// COBS 编码后的帧内不会出现 0。遇到 0 就结束当前帧，也能从超长或损坏的帧重新对齐。
 bool indoor_stream_push(struct indoor_stream *stream, uint8_t byte, struct indoor_sample *sample)
 {
     if (byte != 0) {

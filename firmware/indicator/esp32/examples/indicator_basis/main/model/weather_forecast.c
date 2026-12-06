@@ -28,6 +28,8 @@ static bool iso_date_valid(const char *date)
     return true;
 }
 
+// 接口把每天的日期、天气代码、气温和风况放在不同数组里。同一个索引代表同一天。
+// 先写临时结果，三天的必填值都通过校验后，才替换上一次的预报。
 bool weather_forecast_decode(const char *body, struct weather_forecast *forecast)
 {
     cJSON *root = cJSON_ParseWithOpts(body, NULL, true);
@@ -80,6 +82,7 @@ bool weather_forecast_decode(const char *body, struct weather_forecast *forecast
     return valid;
 }
 
+// 表中每个值是进入下一档蒲福风级的最低风速，单位 km/h。
 int weather_beaufort_force(int speed_kmh)
 {
     static const int minimum_kmh[] = {1, 6, 12, 20, 29, 39, 50, 62, 75, 89, 103, 118};

@@ -25,6 +25,7 @@
 #include "mbedtls/error.h"
 #include "esp_crt_bundle.h"
 
+// 这个模块估算公网 IP 对应的城市和时区。预报内容由 indicator_weather.c 另外获取。
 #define MAX_HTTP_OUTPUT_BUFFER 4096
 #define GEO_RETRY_TICKS pdMS_TO_TICKS(30 * 1000)
 #define GEO_REFRESH_TICKS pdMS_TO_TICKS(30 * 60 * 1000)
@@ -731,6 +732,7 @@ static int __time_zone_get(char *ip)
 }
 #endif
 
+// 网络事件唤醒查询任务。成功后按配置等待下次换网或定期复查，失败时缩短等待时间。
 static void __indicator_http_task(void *p_arg)
 {
     TickType_t wait = portMAX_DELAY;
@@ -760,6 +762,7 @@ static void __indicator_http_task(void *p_arg)
             continue;
         }
 
+        // HTTP 查询期间可能断网又接回。只有查询结束时仍属于同一轮联网，才采用结果。
         if (!city_ready && __city_get() == 0 && generation == atomic_load(&network_generation)) {
             ip_ready = __g_city_model.ip[0] != '\0';
             city_ready = __g_city_model.city[0] != '\0';
@@ -808,6 +811,7 @@ static void __indicator_http_task(void *p_arg)
     }
 }
 
+// 事件回调只记录联网状态和变更次数，把耗时的查询留给任务。
 static void on_network(void *arg, esp_event_base_t base, int32_t id, void *data)
 {
     atomic_store(&net_flag, base == IP_EVENT);
