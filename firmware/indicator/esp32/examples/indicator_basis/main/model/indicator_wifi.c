@@ -11,7 +11,6 @@
 #include "lwip/netdb.h"
 #include "lwip/sockets.h"
 #include "esp_event.h"
-#include "ping/ping_sock.h"
 #include <stdatomic.h>
 
 
@@ -28,13 +27,12 @@ struct indicator_wifi
 static struct indicator_wifi _g_wifi_model;
 static SemaphoreHandle_t   __g_wifi_mutex;
 static SemaphoreHandle_t   __g_data_mutex;
-static SemaphoreHandle_t   __g_net_check_sem;
+static SemaphoreHandle_t   __g_wifi_wake;
 static atomic_bool wifi_scan_requested;
 
 
 static int s_retry_num = 0;
 static int wifi_retry_max  = 3;
-static bool __g_ping_done = true;
 
 
 static EventGroupHandle_t __wifi_event_group;
@@ -65,7 +63,6 @@ static void __wifi_event_handler(void* arg, esp_event_base_t event_base,
             ESP_LOGI(TAG, "wifi event: WIFI_EVENT_STA_START");
             struct view_data_wifi_st st;
             st.is_connected = false;
-            st.is_network   = false;
             st.is_connecting = true;
             memset(st.ssid, 0,  sizeof(st.ssid));
             st.rssi = 0;
@@ -110,7 +107,6 @@ static void __wifi_event_handler(void* arg, esp_event_base_t event_base,
         
                 __wifi_st_get(&st);
                 st.is_connected = false;
-                st.is_network   = false;
                 st.is_connecting = false;
                 __wifi_st_set(&st);
 
@@ -138,7 +134,6 @@ static void __ip_event_handler(void* arg, esp_event_base_t event_base,
         s_retry_num = 0;
 
         //xEventGroupSetBits(__wifi_event_group, WIFI_CONNECTED_BIT);
-        xSemaphoreGive(__g_net_check_sem);  //goto check network
     }
 }
 
@@ -194,7 +189,6 @@ static int __wifi_connect(const char *p_ssid, const char *p_password, int retry_
     struct view_data_wifi_st st = {0};
     st.is_connected = false;
     st.is_connecting = false;
-    st.is_network   = false;
     __wifi_st_set(&st);
 
     ESP_ERROR_CHECK(esp_wifi_start());
@@ -210,7 +204,6 @@ static void __wifi_cfg_restore(void)
     struct view_data_wifi_st st = {0};
     st.is_connected = false;
     st.is_connecting = false;
-    st.is_network   = false;
     __wifi_st_set(&st);
 
     esp_event_post_to(view_event_handle, VIEW_EVENT_BASE, VIEW_EVENT_WIFI_ST, &st, sizeof(struct view_data_wifi_st ), portMAX_DELAY);
@@ -226,84 +219,11 @@ static void __wifi_shutdown(void)
     struct view_data_wifi_st st = {0};
     st.is_connected = false;
     st.is_connecting = false;
-    st.is_network   = false;
     __wifi_st_set(&st);
 
     esp_event_post_to(view_event_handle, VIEW_EVENT_BASE, VIEW_EVENT_WIFI_ST, &st, sizeof(struct view_data_wifi_st ), portMAX_DELAY);
 
     esp_wifi_stop();
-}
-
-static void __ping_end(esp_ping_handle_t hdl, void *args)
-{
-    ip_addr_t target_addr;
-    uint32_t transmitted =0;
-    uint32_t received =0;
-    uint32_t total_time_ms =0 ;
-    uint32_t loss = 0;
-    esp_ping_get_profile(hdl, ESP_PING_PROF_REQUEST, &transmitted, sizeof(transmitted));
-    esp_ping_get_profile(hdl, ESP_PING_PROF_REPLY, &received, sizeof(received));
-    esp_ping_get_profile(hdl, ESP_PING_PROF_IPADDR, &target_addr, sizeof(target_addr));
-    esp_ping_get_profile(hdl, ESP_PING_PROF_DURATION, &total_time_ms, sizeof(total_time_ms));
-    
-    if( transmitted > 0 ) {
-        loss = (uint32_t)((1 - ((float)received) / transmitted) * 100);
-    } else {
-        loss = 100;
-    }
-     
-    if (IP_IS_V4(&target_addr)) {
-        printf("\n--- %s ping statistics ---\n", inet_ntoa(*ip_2_ip4(&target_addr)));
-    } else {
-        printf("\n--- %s ping statistics ---\n", inet6_ntoa(*ip_2_ip6(&target_addr)));
-    }
-    printf("%d packets transmitted, %d received, %d%% packet loss, time %dms\n",
-           transmitted, received, loss, total_time_ms);
-
-    esp_ping_delete_session(hdl);
-
-    struct view_data_wifi_st st;
-    if( received > 0) {
-        __wifi_st_get(&st);
-        st.is_network = true;
-        __wifi_st_set(&st);
-    } else {
-        __wifi_st_get(&st);
-        st.is_network = false;
-        __wifi_st_set(&st);
-    }
-    esp_event_post_to(view_event_handle, VIEW_EVENT_BASE, VIEW_EVENT_WIFI_ST, &st, sizeof(struct view_data_wifi_st ), portMAX_DELAY);
-    __g_ping_done = true;
-}
-
-static void __ping_start(void)
-{
-    esp_ping_config_t config = ESP_PING_DEFAULT_CONFIG();
-
-    ip_addr_t target_addr;
-    ipaddr_aton("1.1.1.1", &target_addr);
-
-    config.target_addr = target_addr;
-
-    esp_ping_callbacks_t cbs = {
-        .cb_args = NULL,
-        .on_ping_success = NULL,
-        .on_ping_timeout = NULL,
-        .on_ping_end = __ping_end
-    };
-    esp_ping_handle_t ping = NULL;
-    esp_err_t result = esp_ping_new_session(&config, &cbs, &ping);
-    if (result != ESP_OK) {
-        ESP_LOGW(TAG, "Network probe unavailable: %s", esp_err_to_name(result));
-        return;
-    }
-    __g_ping_done = false;
-    result = esp_ping_start(ping);
-    if (result != ESP_OK) {
-        esp_ping_delete_session(ping);
-        __g_ping_done = true;
-        ESP_LOGW(TAG, "Network probe could not start: %s", esp_err_to_name(result));
-    }
 }
 
 static void scan_and_publish_wifi_list(void)
@@ -336,39 +256,19 @@ static void scan_and_publish_wifi_list(void)
                       &list, sizeof(list), portMAX_DELAY);
 }
 
-// net check
 static void __indicator_wifi_task(void *p_arg)
 {
-    int cnt = 0;
     struct view_data_wifi_st st;
 
     while(1) {
 
-        xSemaphoreTake(__g_net_check_sem, pdMS_TO_TICKS(5000));
+        xSemaphoreTake(__g_wifi_wake, pdMS_TO_TICKS(5000));
         if (atomic_exchange(&wifi_scan_requested, false)) {
             scan_and_publish_wifi_list();
         }
         __wifi_st_get(&st);
 
-        // Periodically check the network connection status
-        if( st.is_connected) {
-
-            if(__g_ping_done ) {
-                if( st.is_network ) {
-                    cnt++;
-                    //5min check network
-                    if( cnt > 60) {
-                        cnt = 0;
-                        ESP_LOGI(TAG, "Network normal last time, retry check network...");
-                        __ping_start();
-                    }
-                } else {
-                    ESP_LOGI(TAG, "Last network exception, check network...");
-                    __ping_start();
-                }
-            }
-
-        } else if(  _g_wifi_model.is_cfg && !st.is_connecting) {
+        if (!st.is_connected && _g_wifi_model.is_cfg && !st.is_connecting) {
             // Periodically check the wifi connection status
 
             // 5min retry connect 
@@ -396,7 +296,7 @@ static void __view_event_handler(void* handler_args, esp_event_base_t base, int3
     {
         case VIEW_EVENT_WIFI_LIST_REQ:
             atomic_store(&wifi_scan_requested, true);
-            xSemaphoreGive(__g_net_check_sem);
+            xSemaphoreGive(__g_wifi_wake);
             break;
         case VIEW_EVENT_WIFI_CONNECT: {
             ESP_LOGI(TAG, "event: VIEW_EVENT_WIFI_CONNECT");
@@ -433,7 +333,7 @@ int indicator_wifi_init(void)
 {
     __g_wifi_mutex  = xSemaphoreCreateMutex( );
     __g_data_mutex  =  xSemaphoreCreateMutex();
-    __g_net_check_sem = xSemaphoreCreateBinary();
+    __g_wifi_wake = xSemaphoreCreateBinary();
     //__wifi_event_group = xEventGroupCreate();
 
     __wifi_model_init();

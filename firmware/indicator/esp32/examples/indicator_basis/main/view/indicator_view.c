@@ -11,7 +11,9 @@
 #include "indicator_indoor_view.h"
 #include "indicator_host_view.h"
 #include "indicator_outdoor_view.h"
+#include "indicator_settings_view.h"
 
+#include "esp_app_desc.h"
 #include "esp_wifi.h"
 #include "lv_port.h"
 #include <time.h>
@@ -806,6 +808,7 @@ static void __view_event_handler(void* handler_args, esp_event_base_t base, int3
         case VIEW_EVENT_OUTDOOR_SAMPLE:
             indicator_history_record_outdoor(event_data);
             indicator_outdoor_view_update(event_data);
+            indicator_settings_view_update_outdoor(&((const struct outdoor_sample *)event_data)->firmware);
             break;
         case VIEW_EVENT_HOST_STATUS:
             indicator_host_view_update(event_data);
@@ -890,7 +893,6 @@ static void __view_event_handler(void* handler_args, esp_event_base_t base, int3
             struct view_data_wifi_st *p_st = ( struct view_data_wifi_st *)event_data;
             
             uint8_t *p_src =NULL;
-            //todo is_network
             if ( p_st->is_connected ) {
                 switch (wifi_rssi_level_get( p_st->rssi )) {
                     case 1:
@@ -1042,6 +1044,8 @@ int indicator_view_init(void)
 {
     ui_init();
     indicator_home_view_init();
+    const esp_app_desc_t *firmware = esp_app_get_description();
+    indicator_settings_view_init(firmware->version, firmware->date);
     lv_port_watch_screen(ui_screen_time, "home");
     lv_port_watch_screen(ui_screen_sensor, "indoor");
     lv_port_watch_screen(ui_screen_setting, "settings");

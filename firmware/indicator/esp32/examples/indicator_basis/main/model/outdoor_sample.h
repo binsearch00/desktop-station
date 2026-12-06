@@ -19,6 +19,17 @@ enum outdoor_power_status {
     OUTDOOR_NOT_CHARGING = 4,
 };
 
+struct outdoor_firmware_version {
+    bool available;
+    uint8_t major;
+    uint8_t minor;
+    uint8_t patch;
+    bool development;
+    uint16_t build_year;
+    uint8_t build_month;
+    uint8_t build_day;
+};
+
 struct outdoor_sample {
     uint16_t sequence;
     int16_t temperature_centi_c;
@@ -27,6 +38,7 @@ struct outdoor_sample {
     enum outdoor_battery_level battery_level;
     uint8_t battery_value;
     enum outdoor_power_status power_status;
+    struct outdoor_firmware_version firmware;
 };
 
 bool outdoor_sample_decode(const uint8_t *advertisement, size_t size, struct outdoor_sample *sample);
