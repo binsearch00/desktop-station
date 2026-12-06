@@ -11,3 +11,9 @@ set(EXCLUDE_COMPONENTS LoRaWAN)
 add_compile_options(-fdiagnostics-color=always -w)
 
 project(indicator_basis)
+
+foreach(setting CONFIG_STATION_HOST_LINK_MAC CONFIG_STATION_HOST_LINK_ALT_MAC)
+    if("${${setting}}" STREQUAL "02:00:00:00:00:00")
+        message(FATAL_ERROR "${setting} is the macOS placeholder MAC. Use the actual network interface address.")
+    endif()
+endforeach()

@@ -33,6 +33,7 @@ static const char *codex_label(enum host_codex_state state)
         case HOST_CODEX_COMPLETED:   return "Turn finished";
         case HOST_CODEX_INTERRUPTED: return "Interrupted";
         case HOST_CODEX_TOOL_ERROR:  return "Tool error";
+        case HOST_CODEX_RUNNING_QUIET: return "Running? No recent events";
         default:                     return "--";
     }
 }

@@ -1,5 +1,6 @@
 #include "host_status.h"
 #include "indicator_time.h"
+#include "mac_address.h"
 
 #include "esp_netif.h"
 #include "esp_netif_net_stack.h"
@@ -14,20 +15,6 @@ static const char *TAG = "station_host";
 static uint8_t host_key[32];
 static struct eth_addr sender_macs[2];
 static size_t sender_mac_count;
-
-static int hex_digit(char digit)
-{
-    if (digit >= '0' && digit <= '9') {
-        return digit - '0';
-    }
-    if (digit >= 'a' && digit <= 'f') {
-        return digit - 'a' + 10;
-    }
-    if (digit >= 'A' && digit <= 'F') {
-        return digit - 'A' + 10;
-    }
-    return -1;
-}
 
 static bool load_key(const char *hex)
 {
@@ -45,26 +32,20 @@ static bool load_key(const char *hex)
     return true;
 }
 
-static bool add_sender_mac(const char *text)
+static bool add_sender_mac(const char *text, const char *setting)
 {
     if (!*text) {
         return true;
     }
-    if (strlen(text) != 3 * ETH_HWADDR_LEN - 1) {
-        return false;
-    }
     struct eth_addr address;
-    for (size_t i = 0; i < ETH_HWADDR_LEN; ++i) {
-        const int high = hex_digit(text[3 * i]);
-        const int low = hex_digit(text[3 * i + 1]);
-        if (high < 0 || low < 0 || (i + 1 < ETH_HWADDR_LEN && text[3 * i + 2] != ':')) {
-            return false;
-        }
-        address.addr[i] = (uint8_t)(high * 16 + low);
-    }
-    const struct eth_addr zero = {0};
-    if ((address.addr[0] & 1) || memcmp(&address, &zero, sizeof(address)) == 0) {
+    const struct eth_addr placeholder = {.addr = {0x02}};
+    if (!parse_mac_address(text, address.addr) || (address.addr[0] & 1) ||
+        memcmp(&address, &placeholder, sizeof(address)) == 0) {
+        ESP_LOGW(TAG, "%s requires a real unicast MAC; Mac link disabled", setting);
         return false;
+    }
+    if (sender_mac_count && memcmp(&address, &sender_macs[0], sizeof(address)) == 0) {
+        return true;
     }
     sender_macs[sender_mac_count++] = address;
     return true;
@@ -225,9 +206,8 @@ void indicator_host_link_init(void)
     if (!load_key(CONFIG_STATION_HOST_LINK_KEY)) {
         return;
     }
-    if (!add_sender_mac(CONFIG_STATION_HOST_LINK_MAC) ||
-        !add_sender_mac(CONFIG_STATION_HOST_LINK_ALT_MAC)) {
-        ESP_LOGW(TAG, "Invalid configured sender MAC; Mac link disabled");
+    if (!add_sender_mac(CONFIG_STATION_HOST_LINK_MAC, "CONFIG_STATION_HOST_LINK_MAC") ||
+        !add_sender_mac(CONFIG_STATION_HOST_LINK_ALT_MAC, "CONFIG_STATION_HOST_LINK_ALT_MAC")) {
         return;
     }
     if (sender_mac_count) {

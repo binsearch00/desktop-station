@@ -12,7 +12,7 @@ import time
 
 import psutil
 
-from codex_status import summarize
+from codex_status import CodexState, summarize
 from codex_quota import QuotaPoller
 
 PORT = 44831
@@ -45,6 +45,8 @@ def main():
     parser.add_argument("--key-file", required=True, type=Path)
     parser.add_argument("--once", action="store_true", help="Send one measurement and exit")
     parser.add_argument("--codex-command", type=Path, help="Read quota using this Codex executable")
+    parser.add_argument("--codex-quiet-status", action="store_true",
+                        help="Send the quiet-running status to D1S firmware 0.5.9 or later")
     args = parser.parse_args()
     if args.target.is_global or args.target.is_multicast or args.target.is_unspecified:
         parser.error("target must be a non-global unicast LAN IPv4 address")
@@ -67,7 +69,10 @@ def main():
     target = (str(args.target), PORT)
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as transport:
         while True:
-            packet = pack_status(key, time.time_ns() // 1000000, *measure(), summarize(),
+            codex = summarize()
+            if codex == CodexState.RUNNING_QUIET and not args.codex_quiet_status:
+                codex = CodexState.RUNNING
+            packet = pack_status(key, time.time_ns() // 1000000, *measure(), codex,
                                  quota.current() if quota else None)
             try:
                 transport.sendto(packet, target)

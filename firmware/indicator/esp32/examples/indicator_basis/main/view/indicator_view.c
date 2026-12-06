@@ -293,6 +293,38 @@ LV_IMG_DECLARE( ui_img_lock_png);
 static void wifi_list_init(void);
 
 static lv_obj_t * ui_wifi_scan_wait;
+static lv_timer_t *wifi_request_timer;
+static int32_t pending_wifi_command;
+static struct view_data_wifi_config pending_wifi_config;
+static bool wifi_scan_pending;
+
+static void flush_wifi_requests(lv_timer_t *timer)
+{
+    // The view event task also takes the LVGL mutex. Never wait for its queue here.
+    if (pending_wifi_command) {
+        bool joining = pending_wifi_command == VIEW_EVENT_WIFI_CONNECT;
+        if (esp_event_post_to(view_event_handle, VIEW_EVENT_BASE, pending_wifi_command,
+                              joining ? &pending_wifi_config : NULL,
+                              joining ? sizeof(pending_wifi_config) : 0, 0) != ESP_OK) {
+            return;
+        }
+        pending_wifi_command = 0;
+        memset(&pending_wifi_config, 0, sizeof(pending_wifi_config));
+    }
+    if (wifi_scan_pending &&
+        esp_event_post_to(view_event_handle, VIEW_EVENT_BASE, VIEW_EVENT_WIFI_LIST_REQ,
+                          NULL, 0, 0) != ESP_OK) {
+        return;
+    }
+    wifi_scan_pending = false;
+    lv_timer_pause(timer);
+}
+
+static void submit_wifi_requests(void)
+{
+    lv_timer_resume(wifi_request_timer);
+    flush_wifi_requests(wifi_request_timer);
+}
 
 static lv_obj_t * ui_wifi_list = NULL;
 static lv_obj_t * ui_wifi_connecting;
@@ -327,14 +359,14 @@ static void event_wifi_connect_join(lv_event_t * e)
 {
     lv_event_code_t code = lv_event_get_code(e);
     lv_obj_t * ta = lv_event_get_target(e);
-    if(code == LV_EVENT_CLICKED) {
-        struct view_data_wifi_config cfg;
+    if(code == LV_EVENT_CLICKED && !pending_wifi_command && ui_wifi_connecting != NULL) {
+        struct view_data_wifi_config cfg = {0};
         
         
         if( password_kb != NULL) {
             cfg.have_password = true;
             const char *password = lv_textarea_get_text(ui_password_input);
-            strncpy((char *)cfg.password, password, sizeof(cfg.ssid));
+            strlcpy((char *)cfg.password, password, sizeof(cfg.password));
   
             ESP_LOGI(TAG, "lv_obj_del: password_kb");
             lv_obj_del(password_kb);
@@ -343,28 +375,22 @@ static void event_wifi_connect_join(lv_event_t * e)
             cfg.have_password = false;
         }
 
-        if( ui_wifi_connecting != NULL) {
-            strncpy((char *)cfg.ssid, (char *)__g_cur_wifi_ssid, sizeof(cfg.ssid));
-            ESP_LOGI(TAG, "ssid: %s", cfg.ssid);
-
-            ESP_LOGI(TAG, "lv_obj_del: ui_wifi_connecting");
-            lv_obj_t* o = ui_wifi_connecting;
-            ui_wifi_connecting = NULL;
-            lv_obj_del(o);
-
-            ESP_LOGI(TAG, "lv_obj_del: ui_wifi_connecting  end");
-
-            lv_obj_clear_flag(lv_layer_top(), LV_OBJ_FLAG_CLICKABLE);
-            lv_obj_set_style_bg_opa(lv_layer_top(), LV_OPA_TRANSP, 0);
-            
-        }
+        strlcpy(cfg.ssid, __g_cur_wifi_ssid, sizeof(cfg.ssid));
+        lv_obj_t *dialog = ui_wifi_connecting;
+        ui_wifi_connecting = NULL;
+        lv_obj_del(dialog);
+        lv_obj_clear_flag(lv_layer_top(), LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_set_style_bg_opa(lv_layer_top(), LV_OPA_TRANSP, 0);
         
         lv_obj_clear_flag( ui_wifi_scan_wait, LV_OBJ_FLAG_HIDDEN );
         if( ui_wifi_list ) {
             lv_obj_add_flag( ui_wifi_list, LV_OBJ_FLAG_HIDDEN );
         }
         //wifi_list_init();
-        esp_event_post_to(view_event_handle, VIEW_EVENT_BASE, VIEW_EVENT_WIFI_CONNECT, &cfg, sizeof(cfg), portMAX_DELAY);
+        pending_wifi_config = cfg;
+        pending_wifi_command = VIEW_EVENT_WIFI_CONNECT;
+        wifi_scan_pending = false;
+        submit_wifi_requests();
     }
 }
 
@@ -558,9 +584,7 @@ static void event_wifi_delete(lv_event_t * e)
 {
     lv_event_code_t code = lv_event_get_code(e);
     lv_obj_t * ta = lv_event_get_target(e);
-    if(code == LV_EVENT_CLICKED) {
-
-        esp_event_post_to(view_event_handle, VIEW_EVENT_BASE, VIEW_EVENT_WIFI_CFG_DELETE, NULL, 0, portMAX_DELAY);
+    if(code == LV_EVENT_CLICKED && !pending_wifi_command) {
 
         if( ui_wifi_connecting != NULL) {
             lv_obj_del(ui_wifi_connecting);
@@ -573,7 +597,9 @@ static void event_wifi_delete(lv_event_t * e)
         if( ui_wifi_list ) {
             lv_obj_add_flag( ui_wifi_list, LV_OBJ_FLAG_HIDDEN );
         }
-        esp_event_post_to(view_event_handle, VIEW_EVENT_BASE, VIEW_EVENT_WIFI_LIST_REQ, NULL, 0, portMAX_DELAY); //updata wifi list
+        pending_wifi_command = VIEW_EVENT_WIFI_CFG_DELETE;
+        wifi_scan_pending = true;
+        submit_wifi_requests();
     }
 }
 
@@ -740,14 +766,16 @@ void __ui_event_wifi_config( lv_event_t * e) {
         if( ui_wifi_list ) {
             lv_obj_add_flag( ui_wifi_list, LV_OBJ_FLAG_HIDDEN );
         }
-        //wifi_list_init();
-        esp_event_post_to(view_event_handle, VIEW_EVENT_BASE, VIEW_EVENT_WIFI_LIST_REQ, NULL, 0, portMAX_DELAY);
+        wifi_scan_pending = true;
+        submit_wifi_requests();
     }
 }
 
 
 void wifi_list_event_init(void)
 {
+    wifi_request_timer = lv_timer_create(flush_wifi_requests, 100, NULL);
+    lv_timer_pause(wifi_request_timer);
     ui_wifi_scan_wait = lv_spinner_create(ui_screen_wifi, 1000, 60);
     lv_obj_set_size(ui_wifi_scan_wait, 50, 50);
     lv_obj_center(ui_wifi_scan_wait);
@@ -932,7 +960,8 @@ static void __view_event_handler(void* handler_args, esp_event_base_t base, int3
             struct view_data_wifi_connet_ret_msg  *p_data = ( struct view_data_wifi_connet_ret_msg *) event_data;
 
             // update wifi list
-            esp_event_post_to(view_event_handle, VIEW_EVENT_BASE, VIEW_EVENT_WIFI_LIST_REQ, NULL, 0, portMAX_DELAY);
+            wifi_scan_pending = true;
+            submit_wifi_requests();
 
             // show connect result
             ui_wifi_connect_ret_init( p_data);

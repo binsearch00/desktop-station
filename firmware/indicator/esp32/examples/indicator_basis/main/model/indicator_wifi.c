@@ -12,6 +12,7 @@
 #include "lwip/sockets.h"
 #include "esp_event.h"
 #include "ping/ping_sock.h"
+#include <stdatomic.h>
 
 
 #define WIFI_CONNECTED_BIT BIT0
@@ -28,6 +29,7 @@ static struct indicator_wifi _g_wifi_model;
 static SemaphoreHandle_t   __g_wifi_mutex;
 static SemaphoreHandle_t   __g_data_mutex;
 static SemaphoreHandle_t   __g_net_check_sem;
+static atomic_bool wifi_scan_requested;
 
 
 static int s_retry_num = 0;
@@ -38,8 +40,6 @@ static bool __g_ping_done = true;
 static EventGroupHandle_t __wifi_event_group;
 
 static const char *TAG = "wifi-model";
-
-static int min(int a, int b) { return (a < b) ? a : b; }
 
 static void __wifi_st_set( struct view_data_wifi_st *p_st )
 {
@@ -150,18 +150,22 @@ static void __ip_event_handler(void* arg, esp_event_base_t event_base,
 
 static int __wifi_scan(wifi_ap_record_t *p_ap_info, uint16_t number)
 {
-    uint16_t ap_count;
-    ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA) );
-    ESP_ERROR_CHECK(esp_wifi_start());
-    esp_wifi_scan_start(NULL, true);
-    ESP_ERROR_CHECK(esp_wifi_scan_get_ap_num(&ap_count));
-    ESP_ERROR_CHECK(esp_wifi_scan_get_ap_records(&number, p_ap_info));
-    ESP_LOGI(TAG, " scan ap cont: %d", ap_count);
-    
-    for (int i = 0; (i < number) && (i < ap_count); i++) {
-        ESP_LOGI(TAG, "SSID: %s, RSSI:%d, Channel: %d", p_ap_info[i].ssid, p_ap_info[i].rssi, p_ap_info[i].primary);
+    esp_err_t result = esp_wifi_set_mode(WIFI_MODE_STA);
+    if (result == ESP_OK) {
+        result = esp_wifi_start();
     }
-    return ap_count;
+    if (result == ESP_OK) {
+        result = esp_wifi_scan_start(NULL, true);
+    }
+    if (result == ESP_OK) {
+        result = esp_wifi_scan_get_ap_records(&number, p_ap_info);
+    }
+    if (result != ESP_OK) {
+        ESP_LOGW(TAG, "Wi-Fi scan unavailable: %s", esp_err_to_name(result));
+        return 0;
+    }
+    ESP_LOGI(TAG, "Wi-Fi scan returned %u access points", (unsigned)number);
+    return number;
 }
 
 
@@ -174,7 +178,6 @@ static int __wifi_connect(const char *p_ssid, const char *p_password, int retry_
     strlcpy((char *)wifi_config.sta.ssid, p_ssid, sizeof(wifi_config.sta.ssid));
     ESP_LOGI(TAG, "ssid: %s", p_ssid);
     if( p_password ) {
-        ESP_LOGI(TAG, "password: %s", p_password);
         strlcpy((char *)wifi_config.sta.password, p_password, sizeof(wifi_config.sta.password));
         wifi_config.sta.threshold.authmode = WIFI_AUTH_WPA2_PSK; //todo
     } else {
@@ -303,6 +306,36 @@ static void __ping_start(void)
     }
 }
 
+static void scan_and_publish_wifi_list(void)
+{
+    wifi_ap_record_t ap_info[WIFI_SCAN_LIST_SIZE];
+    int ap_count = __wifi_scan(ap_info, WIFI_SCAN_LIST_SIZE);
+    struct view_data_wifi_list list = {0};
+    struct view_data_wifi_st st;
+    __wifi_st_get(&st);
+    list.is_connect = st.is_connected;
+    if (st.is_connected) {
+        strlcpy(list.connect.ssid, st.ssid, sizeof(list.connect.ssid));
+        list.connect.rssi = st.rssi;
+    }
+    for (int i = 0; i < ap_count; ++i) {
+        const char *ssid = (const char *)ap_info[i].ssid;
+        int j = 0;
+        while (j < list.cnt && strcmp(list.aps[j].ssid, ssid) != 0) {
+            ++j;
+        }
+        if (j == list.cnt) {
+            strlcpy(list.aps[j].ssid, ssid, sizeof(list.aps[j].ssid));
+            list.aps[j].rssi = ap_info[i].rssi;
+            list.aps[j].auth_mode = ap_info[i].authmode != WIFI_AUTH_OPEN;
+            ++list.cnt;
+        }
+    }
+    // This worker holds neither the LVGL mutex nor the view event task.
+    esp_event_post_to(view_event_handle, VIEW_EVENT_BASE, VIEW_EVENT_WIFI_LIST,
+                      &list, sizeof(list), portMAX_DELAY);
+}
+
 // net check
 static void __indicator_wifi_task(void *p_arg)
 {
@@ -312,6 +345,9 @@ static void __indicator_wifi_task(void *p_arg)
     while(1) {
 
         xSemaphoreTake(__g_net_check_sem, pdMS_TO_TICKS(5000));
+        if (atomic_exchange(&wifi_scan_requested, false)) {
+            scan_and_publish_wifi_list();
+        }
         __wifi_st_get(&st);
 
         // Periodically check the network connection status
@@ -358,58 +394,10 @@ static void __view_event_handler(void* handler_args, esp_event_base_t base, int3
 {
     switch (id)
     {
-        case VIEW_EVENT_WIFI_LIST_REQ: {
-            ESP_LOGI(TAG, "event: VIEW_EVENT_WIFI_LIST_REQ");
-
-            uint16_t number = WIFI_SCAN_LIST_SIZE;
-            uint16_t ap_count = 0;
-            wifi_ap_record_t ap_info[WIFI_SCAN_LIST_SIZE];
-            ap_count = __wifi_scan(ap_info, number);
-
-            struct view_data_wifi_list list;
-            struct view_data_wifi_st st;
-
-            memset(&list, 0 , sizeof(struct view_data_wifi_list ));
-            
-            __wifi_st_get(&st);
-
-            list.is_connect = st.is_connected;
-            if( st.is_connected ) {
-                strlcpy((char *)list.connect.ssid, (char *)st.ssid, sizeof(list.connect.ssid));
-                list.connect.auth_mode =false;
-                list.connect.rssi = st.rssi;
-            }
-            
-            ap_count= min(number, ap_count);
-            
-            bool is_exist =  false;
-            int list_cnt = 0;
-            for(int i = 0; i <  ap_count; i++ ) {
-
-                is_exist = false;
-                for( int j = 0; j < list_cnt; j++ ) {
-                    if(strcmp(list.aps[j].ssid, ap_info[i].ssid) == 0) {
-                        ESP_LOGI(TAG, "list exit ap:%s", ap_info[i].ssid);
-                        is_exist = true;
-                        break;
-                    }
-                }
-                if(!is_exist) {
-                    strcpy(list.aps[list_cnt].ssid, ap_info[i].ssid);
-                    list.aps[list_cnt].rssi = ap_info[i].rssi;
-                    if( ap_info[i].authmode == WIFI_AUTH_OPEN) {
-                        list.aps[list_cnt].auth_mode = false;
-                    } else {
-                        list.aps[list_cnt].auth_mode = true;
-                    } 
-                    list_cnt++;
-                }
-            }
-            list.cnt = list_cnt;
-            esp_event_post_to(view_event_handle, VIEW_EVENT_BASE, VIEW_EVENT_WIFI_LIST, &list, sizeof(struct view_data_wifi_list ), portMAX_DELAY);
-
+        case VIEW_EVENT_WIFI_LIST_REQ:
+            atomic_store(&wifi_scan_requested, true);
+            xSemaphoreGive(__g_net_check_sem);
             break;
-        }
         case VIEW_EVENT_WIFI_CONNECT: {
             ESP_LOGI(TAG, "event: VIEW_EVENT_WIFI_CONNECT");
             struct view_data_wifi_config * p_cfg = (struct view_data_wifi_config *)event_data;

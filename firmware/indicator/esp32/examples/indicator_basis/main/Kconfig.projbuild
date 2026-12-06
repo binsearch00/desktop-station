@@ -34,6 +34,14 @@ menu "Desktop Station"
         string "Fixed or fallback longitude (decimal degrees)"
         default ""
 
+    config STATION_OUTDOOR_BLE_ADDRESS
+        string "Outdoor node BLE address"
+        default ""
+        help
+            Enter the stable address printed in the D1S serial log
+            (AA:BB:CC:DD:EE:FF) to bind a specific node across reboots.
+            With an empty setting, the first node is used until D1S reboots.
+
     config STATION_HOST_LINK_KEY
         string "Mac status link key (64 hexadecimal characters)"
         default ""

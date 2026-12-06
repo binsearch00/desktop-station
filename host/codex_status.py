@@ -21,6 +21,7 @@ class CodexState(IntEnum):
     COMPLETED = 4
     INTERRUPTED = 5
     TOOL_ERROR = 6
+    RUNNING_QUIET = 7
 
 
 EVENTS = {
@@ -41,6 +42,7 @@ MAX_AGE = {
     CodexState.INTERRUPTED: 120,
     CodexState.TOOL_ERROR: 120,
 }
+MAX_QUIET_RUN_AGE = 24 * 60 * 60
 
 
 def tool_reported_error(payload):
@@ -82,6 +84,7 @@ def record_hook(payload, directory=STATE_DIR):
 def summarize(directory=STATE_DIR, now=None):
     now = time.time() if now is None else now
     recent = []
+    quiet_run = False
     for file in directory.glob("*.json"):
         try:
             record = json.loads(file.read_text())
@@ -89,13 +92,17 @@ def summarize(directory=STATE_DIR, now=None):
             timestamp = float(record["recorded_at"])
         except (OSError, ValueError, TypeError, KeyError):
             continue
-        if 0 <= now - timestamp <= MAX_AGE.get(state, -1):
+        age = now - timestamp
+        if 0 <= age <= MAX_AGE.get(state, -1):
             recent.append((state, timestamp))
+        elif state == CodexState.RUNNING and MAX_AGE[state] < age <= MAX_QUIET_RUN_AGE:
+            quiet_run = True
 
     for prominent in (CodexState.APPROVAL, CodexState.RUNNING):
         if any(state == prominent for state, _ in recent):
             return prominent
-    return max(recent, key=lambda item: item[1], default=(CodexState.UNKNOWN, 0))[0]
+    fallback = CodexState.RUNNING_QUIET if quiet_run else CodexState.UNKNOWN
+    return max(recent, key=lambda item: item[1], default=(fallback, 0))[0]
 
 
 if __name__ == "__main__":

@@ -26,6 +26,8 @@
 #include "esp_crt_bundle.h"
 
 #define MAX_HTTP_OUTPUT_BUFFER 4096
+#define GEO_RETRY_TICKS pdMS_TO_TICKS(30 * 1000)
+#define GEO_REFRESH_TICKS pdMS_TO_TICKS(30 * 60 * 1000)
 
 #define DISPLAY_CFG_STORAGE  "city"
 
@@ -49,6 +51,7 @@ static struct indicator_city __g_city_model;
 static SemaphoreHandle_t   __g_http_com_sem;
 
 static atomic_bool net_flag;
+static atomic_uint network_generation;
 
 static char local_response_buffer[MAX_HTTP_OUTPUT_BUFFER] = {0};
 
@@ -70,6 +73,9 @@ static int __city_data_prase(const char *p_str)
         ret = -2;
         goto prase_end;
     }
+    __g_city_model.city[0] = '\0';
+    __g_city_model.ip[0] = '\0';
+    __g_city_model.timezone[0] = '\0';
     cjson_item = cJSON_GetObjectItem(root, "city");
     if( cjson_item != NULL  && cjson_item->valuestring != NULL) {
         strncpy(__g_city_model.city, cjson_item->valuestring, sizeof(__g_city_model.city)-1);
@@ -727,85 +733,86 @@ static int __time_zone_get(char *ip)
 
 static void __indicator_http_task(void *p_arg)
 {
-    int err = -1;
-
-    bool city_flag = false;
-    bool ip_flag = false;
-#ifdef CONFIG_STATION_CLOCK_USE_IP_ZONE
-    bool time_zone_flag = false;
-#else
-    bool time_zone_flag = true;
-#endif
-
-    xSemaphoreTake(__g_http_com_sem, portMAX_DELAY);
-
-    ESP_LOGI(TAG, "start Get city and time zone");
-
-    while(1) {
-
-        if( net_flag  && !city_flag) {
-            
-            err = __city_get();
-            if( err == 0) {
-                ESP_LOGI(TAG, "Get succesfully");
-                ESP_LOGI(TAG, "ip       : %s", __g_city_model.ip);
-                ESP_LOGI(TAG, "city     : %s", __g_city_model.city);
-                ESP_LOGI(TAG, "timezone : %s", __g_city_model.timezone);
-                city_flag = true;
-                ip_flag= true;
-                esp_event_post_to(view_event_handle, VIEW_EVENT_BASE, VIEW_EVENT_CITY, &__g_city_model.city, sizeof(__g_city_model.city), portMAX_DELAY);
+    TickType_t wait = portMAX_DELAY;
+    unsigned generation = 0;
+    bool city_ready = false;
+    bool ip_ready = false;
+    bool zone_ready = false;
 #ifdef CONFIG_STATION_WEATHER_AUTO_LOCATION
-                const struct weather_location *location = &__g_city_model.weather_location;
-                if (weather_location_valid(location)) {
-                    esp_event_post_to(view_event_handle, VIEW_EVENT_BASE, VIEW_EVENT_WEATHER_LOCATION,
-                                      location, sizeof(*location), portMAX_DELAY);
-                }
+    TickType_t city_updated_at = 0;
 #endif
+
+    while (true) {
+        xSemaphoreTake(__g_http_com_sem, wait);
+        unsigned current = atomic_load(&network_generation);
+        bool refresh_due = false;
+#ifdef CONFIG_STATION_WEATHER_AUTO_LOCATION
+        refresh_due = city_ready && xTaskGetTickCount() - city_updated_at >= GEO_REFRESH_TICKS;
+#endif
+        if (current != generation || refresh_due) {
+            generation = current;
+            city_ready = false;
+            ip_ready = false;
+            zone_ready = false;
+        }
+        if (!atomic_load(&net_flag)) {
+            wait = portMAX_DELAY;
+            continue;
+        }
+
+        if (!city_ready && __city_get() == 0 && generation == atomic_load(&network_generation)) {
+            ip_ready = __g_city_model.ip[0] != '\0';
+            city_ready = __g_city_model.city[0] != '\0';
+            if (city_ready) {
+                ESP_LOGI(TAG, "City lookup updated: %s", __g_city_model.city);
+                esp_event_post_to(view_event_handle, VIEW_EVENT_BASE, VIEW_EVENT_CITY,
+                                  __g_city_model.city, sizeof(__g_city_model.city), portMAX_DELAY);
+            }
+#ifdef CONFIG_STATION_WEATHER_AUTO_LOCATION
+            const struct weather_location *location = &__g_city_model.weather_location;
+            city_ready = weather_location_valid(location);
+            if (city_ready) {
+                city_updated_at = xTaskGetTickCount();
+                esp_event_post_to(view_event_handle, VIEW_EVENT_BASE, VIEW_EVENT_WEATHER_LOCATION,
+                                  location, sizeof(*location), portMAX_DELAY);
+            }
+#endif
+        }
+
+#ifdef CONFIG_STATION_CLOCK_USE_IP_ZONE
+        if (!ip_ready && !zone_ready && generation == atomic_load(&network_generation)) {
+            ip_ready = __ip_get(__g_city_model.ip, sizeof(__g_city_model.ip)) == 0;
+        }
+        if (ip_ready && !zone_ready && generation == atomic_load(&network_generation) &&
+            __time_zone_get(__g_city_model.ip) == 0 && generation == atomic_load(&network_generation)) {
+            int minutes = __g_city_model.local_utc_offset / 60;
+            if (minutes >= -12 * 60 && minutes <= 14 * 60) {
+                char zone[32];
+                int absolute_minutes = abs(minutes);
+                snprintf(zone, sizeof(zone), "UTC%c%02d:%02d", minutes < 0 ? '+' : '-',
+                         absolute_minutes / 60, absolute_minutes % 60);
+                indicator_time_net_zone_set(zone);
+                zone_ready = true;
             }
         }
+#else
+        zone_ready = true;
+#endif
 
-        if (net_flag && !ip_flag && !time_zone_flag) {
-            ESP_LOGI(TAG, "Get ip...");
-            err = __ip_get(__g_city_model.ip, sizeof(__g_city_model.ip));
-            if( err ==0 ) {
-                ESP_LOGI(TAG, "ip: %s", __g_city_model.ip);
-                ip_flag= true;
-            }
-        }
-        if(  net_flag && ip_flag && !time_zone_flag) {
-            ESP_LOGI(TAG, "Get time zone...");
-            err =  __time_zone_get(__g_city_model.ip); 
-            if( err == 0) {
-                char zone_str[32];
-                int minutes = __g_city_model.local_utc_offset / 60;
-                if (minutes >= -12 * 60 && minutes <= 14 * 60) {
-                    char sign = minutes < 0 ? '+' : '-';
-                    int absolute_minutes = abs(minutes);
-                    snprintf(zone_str, sizeof(zone_str), "UTC%c%02d:%02d", sign,
-                             absolute_minutes / 60, absolute_minutes % 60);
-                    indicator_time_net_zone_set(zone_str);
-                }
-
-                time_zone_flag = true;
-            }
-        }
-
-        if( city_flag  && time_zone_flag) {
-            break;
-        }
-
-        vTaskDelay(pdMS_TO_TICKS(5000));
-        
+#ifdef CONFIG_STATION_WEATHER_AUTO_LOCATION
+        // Refresh occasionally even if the LAN address stays the same but the public exit changes.
+        wait = city_ready && zone_ready ? GEO_REFRESH_TICKS : GEO_RETRY_TICKS;
+#else
+        wait = city_ready && zone_ready ? portMAX_DELAY : GEO_RETRY_TICKS;
+#endif
     }
-    vTaskDelete(NULL);
 }
 
 static void on_network(void *arg, esp_event_base_t base, int32_t id, void *data)
 {
-    net_flag = base == IP_EVENT;
-    if (net_flag) {
-        xSemaphoreGive(__g_http_com_sem);
-    }
+    atomic_store(&net_flag, base == IP_EVENT);
+    atomic_fetch_add(&network_generation, 1);
+    xSemaphoreGive(__g_http_com_sem);
 }
 
 int indicator_city_init(void)
@@ -822,7 +829,10 @@ int indicator_city_init(void)
         net_flag = true;
         xSemaphoreGive(__g_http_com_sem);
     }
-    xTaskCreate(&__indicator_http_task, "__indicator_http_task", 1024 * 5, NULL, 10, NULL);
+    if (xTaskCreate(&__indicator_http_task, "__indicator_http_task", 1024 * 5, NULL, 10, NULL) != pdPASS) {
+        ESP_LOGW(TAG, "Unable to start the city lookup task");
+        return ESP_ERR_NO_MEM;
+    }
     return ESP_OK;
 }
 

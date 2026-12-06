@@ -38,7 +38,7 @@ bool host_status_decode(const uint8_t *payload, size_t size, uint64_t now_ms,
     uint64_t skew = timestamp > now_ms ? timestamp - now_ms : now_ms - timestamp;
     if (timestamp <= *last_timestamp || skew > 25000 ||
         payload[12] > 100 || payload[13] > 100 || payload[14] > 100 ||
-        payload[15] > HOST_CODEX_TOOL_ERROR) {
+        payload[15] > HOST_CODEX_RUNNING_QUIET) {
         return false;
     }
 

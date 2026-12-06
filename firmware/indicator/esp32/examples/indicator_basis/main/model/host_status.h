@@ -18,6 +18,7 @@ enum host_codex_state {
     HOST_CODEX_COMPLETED,
     HOST_CODEX_INTERRUPTED,
     HOST_CODEX_TOOL_ERROR,
+    HOST_CODEX_RUNNING_QUIET,
 };
 
 struct host_quota_window {
