@@ -646,6 +646,14 @@ static int __cmd_send(uint8_t cmd, void *p_data, uint8_t len)
     return -1;
 }
 
+bool indicator_sensor_beep(uint32_t duration_ms)
+{
+    if (duration_ms > 500 || !uart_is_driver_installed(ESP32_COMM_PORT_NUM)) return false;
+    if (!duration_ms) return __cmd_send(PKT_TYPE_CMD_BEEP_OFF, NULL, 0) > 0;
+    // 两颗 MCU 都采用小端字节序。与原厂命令共用 COBS 编码和串口。
+    return __cmd_send(PKT_TYPE_CMD_BEEP_ON, &duration_ms, sizeof(duration_ms)) > 0;
+}
+
 // UART 一次读出的字节可能包含半帧或多帧。保存解析状态，跨多次读取拼出完整帧。
 static void esp32_rp2040_comm_task(void *arg)
 {

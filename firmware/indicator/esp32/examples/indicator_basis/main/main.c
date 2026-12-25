@@ -10,6 +10,7 @@
 #include "indicator_model.h"
 #include "indicator_history.h"
 #include "indicator_view.h"
+#include "indicator_alarm_view.h"
 //#include "indicator_controller.h"
 
 static const char *TAG = "app_main";
@@ -55,6 +56,10 @@ void app_main(void)
     lv_port_sem_give();
 
     indicator_model_init();
+    // 闹钟恢复需要先初始化 NVS、时区、背光和串口，不依赖用户进入时钟页。
+    lv_port_sem_take();
+    indicator_alarm_view_init();
+    lv_port_sem_give();
     indicator_controller_init();
 
     static char buffer[128];    /* Make sure buffer is enough for `sprintf` */

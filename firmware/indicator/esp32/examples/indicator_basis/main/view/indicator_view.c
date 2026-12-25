@@ -6,6 +6,7 @@
 #include "indicator_util.h"
 #include "indicator_time.h"
 #include "indicator_home_view.h"
+#include "indicator_alarm_view.h"
 #include "indicator_history.h"
 #include "indicator_weather_view.h"
 #include "indicator_indoor_view.h"
@@ -1031,7 +1032,11 @@ static void __view_event_handler(void* handler_args, esp_event_base_t base, int3
             }
             break;
         }
+        case VIEW_EVENT_SHUTDOWN:
+            indicator_alarm_view_shutdown();
+            break;
         case VIEW_EVENT_FACTORY_RESET: {
+            indicator_alarm_view_shutdown();
             ESP_LOGI(TAG, "event: VIEW_EVENT_FACTORY_RESET");
             lv_disp_load_scr(ui_screen_factory);
             break;

@@ -12,6 +12,7 @@ extern "C" {
 int indicator_display_init(void);
 
 bool indicator_display_st_get(void);
+void indicator_display_alarm(bool active);
 
 int indicator_display_on(void);
 

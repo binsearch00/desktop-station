@@ -14,6 +14,7 @@
 #include "sdkconfig.h"
 
 #include "indicator_display.h"
+#include "indicator_alarm_view.h"
 
 #define LV_PORT_BUFFER_HEIGHT           (brd->LCD_HEIGHT)
 #define LV_PORT_BUFFER_MALLOC           (MALLOC_CAP_SPIRAM)
@@ -91,6 +92,12 @@ static void start_rgb_test(void)
 
 static bool rgb_test_is_active(void)
 {
+    if ((rgb_test_requested || rgb_test_end_us) && indicator_alarm_needs_display()) {
+        rgb_test_requested = false;
+        rgb_test_end_us = 0;
+        lv_obj_invalidate(lv_scr_act());
+        return false;
+    }
     if (rgb_test_requested) {
         rgb_test_requested = false;
         start_rgb_test();

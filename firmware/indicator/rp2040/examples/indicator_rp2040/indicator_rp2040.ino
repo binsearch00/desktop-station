@@ -10,7 +10,7 @@
 
 #define DEBUG 0
 
-#define VERSION "v1.0.1"
+#define VERSION "v1.0.1-alarm.1"
 
 #define SENSECAP "\n\
    _____                      _________    ____         \n\
@@ -41,6 +41,7 @@ String SDDataString = "";
 #define PKT_TYPE_SENSOR_TVOC_INDEX 0XB5
 #define PKT_TYPE_CMD_COLLECT_INTERVAL 0xA0
 #define PKT_TYPE_CMD_BEEP_ON 0xA1
+#define PKT_TYPE_CMD_BEEP_OFF 0xA2
 #define PKT_TYPE_CMD_SHUTDOWN 0xA3
 
 
@@ -306,12 +307,15 @@ void sensor_scd4x_get(void) {
 /************************ beep ****************************/
 
 #define Buzzer 19  //Buzzer GPIO
+static uint32_t beep_started_ms;
+static uint32_t beep_duration_ms;
 
 void beep_init(void) {
   pinMode(Buzzer, OUTPUT);
 }
 void beep_off(void) {
-  digitalWrite(19, LOW);
+  analogWrite(Buzzer, 0);
+  beep_duration_ms = 0;
 }
 void beep_on(void) {
   analogWrite(Buzzer, 127);
@@ -352,8 +356,23 @@ void onPacketReceived(const uint8_t *buffer, size_t size) {
     return;
   }
   switch (buffer[0]) {
+    case PKT_TYPE_CMD_BEEP_ON: {
+      // ESP32 每次只申请一个短脉冲。停止包丢失时，本地也会关断蜂鸣器。
+      uint32_t duration;
+      if (size != 1 + sizeof(duration)) break;
+      memcpy(&duration, buffer + 1, sizeof(duration));
+      if (duration == 0 || duration > 500) break;
+      beep_started_ms = millis();
+      beep_duration_ms = duration;
+      analogWrite(Buzzer, 127);
+      break;
+    }
+    case PKT_TYPE_CMD_BEEP_OFF:
+      if (size == 1) beep_off();
+      break;
     case PKT_TYPE_CMD_SHUTDOWN:
       {
+        beep_off();
         Serial.println("cmd shutdown");
         shutdown_flag = true;
         sensor_power_off();
@@ -467,6 +486,10 @@ void loop() {
   i++;
 
   myPacketSerial.update();
+  // 不用 delay 等待响铃结束，保留原来的传感器采样节奏。无符号差值兼容 millis 回绕。
+  if (beep_duration_ms && (uint32_t)(millis() - beep_started_ms) >= beep_duration_ms) {
+    beep_off();
+  }
   if (myPacketSerial.overflow()) {
   }
   delay(10);

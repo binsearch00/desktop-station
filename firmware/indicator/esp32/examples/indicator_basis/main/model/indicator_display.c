@@ -33,6 +33,7 @@ static esp_timer_handle_t      sleep_timer_handle;
 static SemaphoreHandle_t       __g_timer_mutex;
 
 static bool init_done_flag = false;
+static bool alarm_active;
 static void __display_cfg_set(struct view_data_display *p_data )
 {
     xSemaphoreTake(__g_data_mutex, portMAX_DELAY);
@@ -144,8 +145,24 @@ static void __lcd_bl_on(void)
 
 static void __lcd_bl_off(void)
 {
-    ledc_stop( LEDC_MODE, LEDC_CHANNEL, 0);
-    __display_st_set(false);
+    xSemaphoreTake(__g_data_mutex, portMAX_DELAY);
+    bool override = alarm_active;
+    if (!override) ledc_stop(LEDC_MODE, LEDC_CHANNEL, 0);
+    bool changed = __g_display_model.display_st;
+    __g_display_model.display_st = false;
+    xSemaphoreGive(__g_data_mutex);
+    if (changed) ESP_LOGI(TAG, "backlight=%s", override ? "alarm" : "off");
+}
+
+// 闹铃临时点亮背光。保留用户的亮度、息屏状态及正常的自动息屏计时。
+void indicator_display_alarm(bool active)
+{
+    xSemaphoreTake(__g_data_mutex, portMAX_DELAY);
+    alarm_active = active;
+    if (active) __lcd_bl_set(__g_display_model.cfg.brightness);
+    else if (!__g_display_model.display_st) ledc_stop(LEDC_MODE, LEDC_CHANNEL, 0);
+    xSemaphoreGive(__g_data_mutex);
+    ESP_LOGI(TAG, "alarm override=%s", active ? "on" : "off");
 }
 
 static void __sleep_mode_timer_callback(void* arg)
