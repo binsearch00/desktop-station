@@ -1,4 +1,5 @@
 #include "indicator_home_view.h"
+#include "indicator_clock_view.h"
 #include "indicator_history_view.h"
 #include "indicator_host_view.h"
 #include "indicator_indoor_view.h"
@@ -39,6 +40,7 @@ void indicator_home_view_init(void)
     date_label = header_label(&lv_font_montserrat_16, 0xB3C5D4, 223, 29);
     clock_label = header_label(&lv_font_montserrat_48, 0xF1F4F7, 24, 12);
     period_label = header_label(&lv_font_montserrat_16, 0xB3C5D4, 182, 39);
+    indicator_clock_view_init(ui_screen_time);
 
     lv_obj_t *cards = lv_obj_create(ui_screen_time);
     lv_obj_remove_style_all(cards);
