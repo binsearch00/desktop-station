@@ -3,53 +3,17 @@
 #include "indicator_display.h"
 #include "indicator_sensor.h"
 #include "indicator_time.h"
-
-enum {
-    BG = 0x101418, PANEL = 0x191F26, TEXT = 0xF1F4F7, MUTED = 0xA9BDCF,
-    MINT = 0x64E3CE, ORANGE = 0xFF985B,
-};
+#include "indicator_countdown_view.h"
+#include "clock_widgets.h"
 
 static lv_obj_t *card_text, *editor, *hours, *minutes, *preview, *clear_button, *save_button;
-static lv_obj_t *ring_panel, *ring_time;
+static lv_obj_t *ring_panel, *ring_title, *ring_time;
+static time_t ringing_alarm;
+static unsigned ringing_minutes;
 static lv_timer_t *monitor;
 static bool editing, ringing, preview_ready;
 static uint32_t last_pulse;
 static time_t preview_minute;
-
-static lv_obj_t *caption(lv_obj_t *parent, const char *text, const lv_font_t *font,
-                         uint32_t color, int y)
-{
-    lv_obj_t *obj = lv_label_create(parent);
-    lv_label_set_text_static(obj, text);
-    lv_obj_set_style_text_font(obj, font, 0);
-    lv_obj_set_style_text_color(obj, lv_color_hex(color), 0);
-    lv_obj_align(obj, LV_ALIGN_TOP_MID, 0, y);
-    return obj;
-}
-
-static lv_obj_t *box(lv_obj_t *parent, int x, int y, int w, int h, uint32_t color)
-{
-    lv_obj_t *obj = lv_obj_create(parent);
-    lv_obj_remove_style_all(obj);
-    lv_obj_set_pos(obj, x, y);
-    lv_obj_set_size(obj, w, h);
-    lv_obj_set_style_bg_color(obj, lv_color_hex(color), 0);
-    lv_obj_set_style_bg_opa(obj, LV_OPA_COVER, 0);
-    lv_obj_clear_flag(obj, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_GESTURE_BUBBLE);
-    lv_obj_add_flag(obj, LV_OBJ_FLAG_CLICKABLE);
-    return obj;
-}
-
-static lv_obj_t *button(lv_obj_t *parent, int x, int y, int w, int h, uint32_t color,
-                        const char *text, lv_event_cb_t click)
-{
-    lv_obj_t *btn = box(parent, x, y, w, h, color);
-    lv_obj_set_style_radius(btn, 12, 0);
-    lv_obj_set_style_bg_opa(btn, LV_OPA_70, LV_STATE_PRESSED);
-    lv_obj_center(caption(btn, text, &lv_font_montserrat_20, color == PANEL ? TEXT : BG, 0));
-    lv_obj_add_event_cb(btn, click, LV_EVENT_CLICKED, NULL);
-    return btn;
-}
 
 static void update_card(void)
 {
@@ -109,45 +73,20 @@ static void save_or_clear(lv_event_t *event)
     close_editor(NULL);
 }
 
-static lv_obj_t *wheel(int x, int count)
-{
-    char options[60 * 3];
-    for (int i = 0; i < count; ++i) {
-        options[3*i] = '0' + i / 10;
-        options[3*i + 1] = '0' + i % 10;
-        options[3*i + 2] = i == count - 1 ? '\0' : '\n';
-    }
-    lv_obj_t *obj = lv_roller_create(editor);
-    lv_obj_set_style_text_font(obj, &lv_font_montserrat_36, 0);
-    lv_obj_set_style_text_line_space(obj, 16, 0);
-    lv_obj_set_style_bg_color(obj, lv_color_hex(PANEL), 0);
-    lv_obj_set_style_border_width(obj, 0, 0);
-    lv_obj_set_style_text_color(obj, lv_color_hex(MUTED), 0);
-    lv_obj_set_style_bg_color(obj, lv_color_hex(0x19443F), LV_PART_SELECTED);
-    lv_obj_set_style_text_color(obj, lv_color_hex(MINT), LV_PART_SELECTED);
-    // 无限滚轮会复制七份列表，60 分钟的大字列表会超出当前 LVGL 的坐标范围。
-    lv_roller_set_options(obj, options, LV_ROLLER_MODE_NORMAL);
-    lv_roller_set_visible_row_count(obj, 3);
-    lv_obj_set_width(obj, 150);
-    lv_obj_set_pos(obj, x, 115);
-    lv_obj_add_event_cb(obj, show_preview, LV_EVENT_VALUE_CHANGED, NULL);
-    return obj;
-}
-
 static void create_editor(lv_obj_t *clock)
 {
-    editor = box(clock, 0, 0, 480, 480, BG);
-    caption(editor, "Alarm", &lv_font_montserrat_24, TEXT, 24);
-    button(editor, 24, 14, 104, 48, PANEL, LV_SYMBOL_LEFT " Back", close_editor);
-    lv_obj_align(caption(editor, "Hour", &lv_font_montserrat_16, MUTED, 0), LV_ALIGN_TOP_MID, -100, 83);
-    lv_obj_align(caption(editor, "Minute", &lv_font_montserrat_16, MUTED, 0), LV_ALIGN_TOP_MID, 100, 83);
-    hours = wheel(65, 24);
-    minutes = wheel(265, 60);
-    caption(editor, ":", &lv_font_montserrat_36, TEXT, 174);
-    caption(editor, "Rings once", &lv_font_montserrat_16, MUTED, 303);
-    preview = caption(editor, "", &lv_font_montserrat_22, MINT, 333);
-    clear_button = button(editor, 24, 390, 204, 66, PANEL, "Clear", save_or_clear);
-    save_button = button(editor, 252, 390, 204, 66, MINT, "Save", save_or_clear);
+    editor = clock_box(clock, 0, 0, 480, 480, BG);
+    clock_caption(editor, "Alarm", &lv_font_montserrat_24, TEXT, 24);
+    clock_button(editor, 24, 14, 104, 48, PANEL, LV_SYMBOL_LEFT " Back", close_editor);
+    lv_obj_align(clock_caption(editor, "Hour", &lv_font_montserrat_16, MUTED, 0), LV_ALIGN_TOP_MID, -100, 83);
+    lv_obj_align(clock_caption(editor, "Minute", &lv_font_montserrat_16, MUTED, 0), LV_ALIGN_TOP_MID, 100, 83);
+    hours = clock_wheel(editor, 65, 24, show_preview);
+    minutes = clock_wheel(editor, 265, 60, show_preview);
+    clock_caption(editor, ":", &lv_font_montserrat_36, TEXT, 174);
+    clock_caption(editor, "Rings once", &lv_font_montserrat_16, MUTED, 303);
+    preview = clock_caption(editor, "", &lv_font_montserrat_22, MINT, 333);
+    clear_button = clock_button(editor, 24, 390, 204, 66, PANEL, "Clear", save_or_clear);
+    save_button = clock_button(editor, 252, 390, 204, 66, MINT, "Save", save_or_clear);
 }
 
 static void open_editor(lv_event_t *event)
@@ -173,6 +112,8 @@ static void stop_ring(lv_event_t *event)
 {
     if (!ringing) return;
     ringing = false;
+    ringing_alarm = 0;
+    ringing_minutes = 0;
     indicator_sensor_beep(0);
     lv_obj_add_flag(ring_panel, LV_OBJ_FLAG_HIDDEN);
     indicator_display_alarm(false);
@@ -185,20 +126,30 @@ static void pulse(void)
     if (!indicator_sensor_beep(250)) ESP_LOGW("alarm", "buzzer command failed");
 }
 
-static void start_ring(time_t target)
+static void start_ring(time_t target, unsigned elapsed_minutes)
 {
-    if (editing) close_editor(NULL);
+    // 两种提醒可以同时存在。先到的一项还在响时，另一项到点就合并到同一个 Stop。
+    if (target) ringing_alarm = target;
+    if (elapsed_minutes) ringing_minutes = elapsed_minutes;
+    if (target && editing) close_editor(NULL);
     // 独立系统层覆盖各页面和息屏遮罩，停止后恢复原页面，无需重新加载或删除它。
     if (!ring_panel) {
-        ring_panel = box(lv_layer_sys(), 0, 0, 480, 480, BG);
-        caption(ring_panel, LV_SYMBOL_BELL, &lv_font_montserrat_48, ORANGE, 78);
-        caption(ring_panel, "Alarm", &lv_font_montserrat_24, TEXT, 151);
-        ring_time = caption(ring_panel, "", &lv_font_montserrat_48, TEXT, 205);
-        button(ring_panel, 60, 332, 360, 90, ORANGE, "Stop", stop_ring);
+        ring_panel = clock_box(lv_layer_sys(), 0, 0, 480, 480, BG);
+        clock_caption(ring_panel, LV_SYMBOL_BELL, &lv_font_montserrat_48, ORANGE, 78);
+        ring_title = clock_caption(ring_panel, "", &lv_font_montserrat_24, TEXT, 151);
+        ring_time = clock_caption(ring_panel, "", &lv_font_montserrat_48, TEXT, 205);
+        clock_button(ring_panel, 60, 332, 360, 90, ORANGE, "Stop", stop_ring);
     }
-    struct tm local = {0};
-    localtime_r(&target, &local);
-    lv_label_set_text_fmt(ring_time, "%02d:%02d", local.tm_hour, local.tm_min);
+    if (ringing_alarm) {
+        struct tm local = {0};
+        localtime_r(&ringing_alarm, &local);
+        lv_label_set_text_static(ring_title, ringing_minutes ? "Alarm + Countdown" : "Alarm");
+        lv_label_set_text_fmt(ring_time, "%02d:%02d", local.tm_hour, local.tm_min);
+    } else {
+        lv_label_set_text_static(ring_title, "Countdown finished");
+        lv_label_set_text_fmt(ring_time, "%u min", ringing_minutes);
+    }
+    if (ringing) return;
     // 响铃时手指可能还按在下层按钮上，先让这次触摸结束。
     for (lv_indev_t *dev = lv_indev_get_next(NULL); dev; dev = lv_indev_get_next(dev)) {
         if (dev->proc.state == LV_INDEV_STATE_PRESSED) lv_indev_wait_release(dev);
@@ -211,20 +162,22 @@ static void start_ring(time_t target)
 
 static void poll_alarm(lv_timer_t *timer)
 {
-    if (ringing) {
-        if (lv_tick_elaps(last_pulse) >= 1000) pulse();
-        return;
-    }
+    // 倒计时无需等待校时，闹钟正在响时也要继续检查它的截止点。
+    unsigned elapsed_minutes = indicator_countdown_poll();
     time_t target = indicator_alarm_target();
-    if (!target && !editing) return;
-    time_t now = time(NULL);
-    if (editing && (now / 60 != preview_minute || preview_ready != indicator_time_display_ready())) {
-        show_preview(NULL);
+    bool due = false;
+    if (target || editing) {
+        time_t now = time(NULL);
+        if (editing && (now / 60 != preview_minute || preview_ready != indicator_time_display_ready())) {
+            show_preview(NULL);
+        }
+        if (target && indicator_time_display_ready()) {
+            due = indicator_alarm_poll(now);
+            if (indicator_alarm_target() != target) update_card();
+        }
     }
-    if (!target || !indicator_time_display_ready()) return;
-    bool due = indicator_alarm_poll(now);
-    if (indicator_alarm_target() != target) update_card();
-    if (due) start_ring(target);
+    if (due || elapsed_minutes) start_ring(due ? target : 0, elapsed_minutes);
+    if (ringing && lv_tick_elaps(last_pulse) >= 1000) pulse();
 }
 
 static void clock_loaded(lv_event_t *event)
@@ -235,7 +188,7 @@ static void clock_loaded(lv_event_t *event)
 
 void indicator_alarm_view_bind(lv_obj_t *card)
 {
-    card_text = caption(card, "", &lv_font_montserrat_18, MINT, 0);
+    card_text = clock_caption(card, "", &lv_font_montserrat_18, MINT, 0);
     lv_obj_center(card_text);
     update_card();
     lv_obj_add_flag(card, LV_OBJ_FLAG_CLICKABLE);
@@ -260,5 +213,6 @@ void indicator_alarm_view_shutdown(void)
 bool indicator_alarm_needs_display(void)
 {
     time_t target = indicator_alarm_target();
-    return ringing || (target && indicator_time_display_ready() && time(NULL) >= target);
+    return ringing || indicator_countdown_due() ||
+           (target && indicator_time_display_ready() && time(NULL) >= target);
 }

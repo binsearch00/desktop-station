@@ -1,5 +1,6 @@
 #include "indicator_clock_view.h"
 #include "indicator_alarm_view.h"
+#include "indicator_countdown_view.h"
 #include "indicator_time.h"
 #ifdef ESP_PLATFORM
 #include "lv_port.h"
@@ -179,11 +180,11 @@ static void create_clock(lv_obj_t *home)
     lv_obj_set_width(seconds, 60);
     lv_obj_set_style_translate_y(seconds, 11, 0);
 
-    // 只启用左边的单次闹钟，倒计时继续保留占位。
+    // 闹钟按本地时间触发，倒计时按开机后的经过时间触发。
     lv_obj_t *alarm = panel(24, 396, 211, 64, 12);
     lv_obj_t *countdown = panel(245, 396, 211, 64, 12);
     indicator_alarm_view_bind(alarm);
-    lv_obj_center(label(countdown, "Countdown   --:--", &lv_font_montserrat_18, MUTED));
+    indicator_countdown_view_bind(countdown);
 
     ticker = lv_timer_create(refresh, 200, NULL);
     lv_timer_pause(ticker);
