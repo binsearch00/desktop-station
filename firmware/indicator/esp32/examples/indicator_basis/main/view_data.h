@@ -3,6 +3,7 @@
 
 #include "config.h"
 #include "indoor_sensor.h"
+#include "wifi_status.h"
 #include <time.h>
 
 #ifdef __cplusplus
@@ -17,41 +18,24 @@ enum start_screen{
 
 #define WIFI_SCAN_LIST_SIZE  15
 
-struct view_data_wifi_st
-{
-    bool   is_connected;
-    bool   is_connecting;
-    char   ssid[32];
-    int8_t rssi;
-};
-
-
 struct view_data_wifi_config
 {
-    char    ssid[32];
+    char    ssid[33];
     uint8_t password[64];
     bool    have_password;
 };
 
 struct view_data_wifi_item
 {
-    char   ssid[32];
+    char   ssid[33];
     bool   auth_mode;
     int8_t rssi;
 };
 
 struct view_data_wifi_list
 {
-    bool  is_connect;
-    struct view_data_wifi_item  connect;
     uint16_t cnt;
     struct view_data_wifi_item aps[WIFI_SCAN_LIST_SIZE];
-};
-
-struct view_data_wifi_connet_ret_msg 
-{
-    uint8_t ret; //0:successfull , 1: failure
-    char    msg[64];
 };
 
 struct view_data_display
@@ -132,7 +116,7 @@ enum {
     VIEW_EVENT_WIFI_LIST_REQ,   // NULL
     VIEW_EVENT_WIFI_CONNECT,    // struct view_data_wifi_config
 
-    VIEW_EVENT_WIFI_CONNECT_RET,   // struct view_data_wifi_connet_ret_msg
+    VIEW_EVENT_WIFI_CONNECT_RET,   // 保留原编号，连接进度统一由 VIEW_EVENT_WIFI_ST 更新
 
 
     VIEW_EVENT_WIFI_CFG_DELETE,

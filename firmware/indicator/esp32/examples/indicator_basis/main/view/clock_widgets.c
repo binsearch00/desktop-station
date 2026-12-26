@@ -1,5 +1,39 @@
 #include "clock_widgets.h"
 
+// 入口卡片和下一页的 Clear、Start 等按钮有重叠。仅拦截原位置附近的快速连点，
+// 以按下时刻判断，避免第二次按住稍久后松手仍触发新按钮。
+static lv_point_t last_point;
+static uint32_t last_click;
+static bool have_click;
+
+void clock_reset_tap(void)
+{
+    have_click = false;
+}
+
+static void filter_tap(lv_event_t *event)
+{
+    lv_indev_t *dev = lv_indev_get_act();
+    if (!dev || lv_indev_get_type(dev) != LV_INDEV_TYPE_POINTER) return;
+    lv_point_t point;
+    lv_indev_get_point(dev, &point);
+    if (lv_event_get_code(event) == LV_EVENT_CLICKED) {
+        last_point = point;
+        last_click = lv_tick_get();
+        have_click = true;
+    } else if (have_click && lv_tick_elaps(last_click) < 250 &&
+               LV_ABS(point.x - last_point.x) <= 40 && LV_ABS(point.y - last_point.y) <= 40) {
+        lv_indev_wait_release(dev);
+    }
+}
+
+void clock_bind_action(lv_obj_t *obj, lv_event_cb_t click)
+{
+    lv_obj_add_event_cb(obj, filter_tap, LV_EVENT_PRESSED, NULL);
+    lv_obj_add_event_cb(obj, filter_tap, LV_EVENT_CLICKED, NULL);
+    lv_obj_add_event_cb(obj, click, LV_EVENT_CLICKED, NULL);
+}
+
 lv_obj_t *clock_caption(lv_obj_t *parent, const char *text, const lv_font_t *font,
                          uint32_t color, int y)
 {
@@ -31,7 +65,7 @@ lv_obj_t *clock_button(lv_obj_t *parent, int x, int y, int w, int h, uint32_t co
     lv_obj_set_style_radius(btn, 12, 0);
     lv_obj_set_style_bg_opa(btn, LV_OPA_70, LV_STATE_PRESSED);
     lv_obj_center(clock_caption(btn, text, &lv_font_montserrat_20, color == PANEL ? TEXT : BG, 0));
-    lv_obj_add_event_cb(btn, click, LV_EVENT_CLICKED, NULL);
+    clock_bind_action(btn, click);
     return btn;
 }
 

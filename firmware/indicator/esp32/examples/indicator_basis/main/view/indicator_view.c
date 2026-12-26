@@ -1,5 +1,7 @@
 #include "indicator_view.h"
 #include "indicator_wifi.h"
+#include "indicator_wifi_view.h"
+#include "memory/station_heap_log.h"
 
 #include "ui.h"
 #include "ui_helpers.h"
@@ -17,6 +19,7 @@
 #include "esp_app_desc.h"
 #include "esp_wifi.h"
 #include "lv_port.h"
+#include <math.h>
 #include <time.h>
 
 
@@ -295,8 +298,6 @@ LV_IMG_DECLARE( ui_img_wifi_2_png);
 LV_IMG_DECLARE( ui_img_wifi_3_png);
 LV_IMG_DECLARE( ui_img_lock_png);
 
-static void wifi_list_init(void);
-
 static lv_obj_t * ui_wifi_scan_wait;
 static lv_timer_t *wifi_request_timer;
 static int32_t pending_wifi_command;
@@ -336,16 +337,16 @@ static lv_obj_t * ui_wifi_list = NULL;
 static lv_obj_t * ui_wifi_connecting;
 static lv_obj_t * password_kb;
 static lv_obj_t * ui_password_input;
-static lv_obj_t * ui_wifi_connect_ret;
+static struct view_data_wifi_st wifi_state;
+static struct view_data_wifi_list wifi_networks;
 
-static char __g_cur_wifi_ssid[32];;
+static char __g_cur_wifi_ssid[33];
 
 static uint8_t password_ready = false;
 
 static void event_wifi_connect_cancel(lv_event_t * e)
 {
     lv_event_code_t code = lv_event_get_code(e);
-    lv_obj_t * ta = lv_event_get_target(e);
     if(code == LV_EVENT_CLICKED) {
     	if( ui_wifi_connecting != NULL) {
             lv_obj_del(ui_wifi_connecting);
@@ -364,7 +365,6 @@ static void event_wifi_connect_cancel(lv_event_t * e)
 static void event_wifi_connect_join(lv_event_t * e)
 {
     lv_event_code_t code = lv_event_get_code(e);
-    lv_obj_t * ta = lv_event_get_target(e);
     if(code == LV_EVENT_CLICKED && !pending_wifi_command && ui_wifi_connecting != NULL) {
         struct view_data_wifi_config cfg = {0};
         
@@ -388,11 +388,7 @@ static void event_wifi_connect_join(lv_event_t * e)
         lv_obj_clear_flag(lv_layer_top(), LV_OBJ_FLAG_CLICKABLE);
         lv_obj_set_style_bg_opa(lv_layer_top(), LV_OPA_TRANSP, 0);
         
-        lv_obj_clear_flag( ui_wifi_scan_wait, LV_OBJ_FLAG_HIDDEN );
-        if( ui_wifi_list ) {
-            lv_obj_add_flag( ui_wifi_list, LV_OBJ_FLAG_HIDDEN );
-        }
-        //wifi_list_init();
+        // 连接进度由诊断卡片显示。保留扫描列表，密码错误时仍可立即改选网络。
         pending_wifi_config = cfg;
         pending_wifi_command = VIEW_EVENT_WIFI_CONNECT;
         wifi_scan_pending = false;
@@ -506,7 +502,8 @@ static lv_obj_t * create_wifi_connecting(lv_obj_t * parent, const char *p_ssid, 
 
 		ui_password_input = lv_textarea_create(wifi_con);
 		lv_textarea_set_text(ui_password_input, "");
-		//lv_textarea_set_password_mode(ui_password_input, true);  todo
+		lv_textarea_set_password_mode(ui_password_input, true);
+        lv_textarea_set_max_length(ui_password_input, 63);
 		lv_textarea_set_one_line(ui_password_input, true);
 		lv_obj_set_width(ui_password_input, lv_pct(80));
 		lv_obj_set_align( ui_password_input, LV_ALIGN_TOP_MID );
@@ -528,7 +525,7 @@ static lv_obj_t * create_wifi_connecting(lv_obj_t * parent, const char *p_ssid, 
 static void event_wifi_connect(lv_event_t * e)
 {
     bool have_password=false;
-    char *p_wifi_ssid="";
+    const char *p_wifi_ssid="";
 
     lv_event_code_t code = lv_event_get_code(e);
     lv_obj_t * ta = lv_event_get_target(e);
@@ -542,7 +539,7 @@ static void event_wifi_connect(lv_event_t * e)
                 if( lv_obj_get_child_cnt(ta) > 2) {
                 	have_password = true;
                 }
-                strncpy((char *)__g_cur_wifi_ssid, p_wifi_ssid, sizeof(__g_cur_wifi_ssid));
+                strlcpy(__g_cur_wifi_ssid, p_wifi_ssid, sizeof(__g_cur_wifi_ssid));
                 lv_obj_add_flag(lv_layer_top(), LV_OBJ_FLAG_CLICKABLE);
                 ui_wifi_connecting = create_wifi_connecting(lv_layer_top(), (const char *) p_wifi_ssid, have_password);
                 lv_obj_set_style_bg_opa(lv_layer_top(), LV_OPA_50, 0);
@@ -553,43 +550,9 @@ static void event_wifi_connect(lv_event_t * e)
 }
 
 
-void timer_wifi_connect_ret_close(lv_timer_t * timer)
-{
-    if( ui_wifi_connect_ret != NULL) {
-        lv_obj_del(ui_wifi_connect_ret);
-        ui_wifi_connect_ret = NULL;
-        lv_obj_clear_flag(lv_layer_top(), LV_OBJ_FLAG_CLICKABLE);
-        lv_obj_set_style_bg_opa(lv_layer_top(), LV_OPA_TRANSP, 0);
-    }
-}
-
-static void ui_wifi_connect_ret_init( struct view_data_wifi_connet_ret_msg *p_msg)
-{
-    ui_wifi_connect_ret = lv_obj_create(lv_layer_top());
-	lv_obj_set_width( ui_wifi_connect_ret, 300);
-	lv_obj_set_height( ui_wifi_connect_ret, 150);
-	lv_obj_set_x( ui_wifi_connect_ret, 0 );
-	lv_obj_set_y( ui_wifi_connect_ret, 0 );
-	lv_obj_set_align( ui_wifi_connect_ret, LV_ALIGN_CENTER );
-	lv_obj_clear_flag( ui_wifi_connect_ret, LV_OBJ_FLAG_SCROLLABLE );    /// Flags
-    lv_obj_set_style_bg_color( ui_wifi_connect_ret, lv_palette_main(LV_PALETTE_GREY), 0);
-
-    lv_obj_t * wifi_connect_ret_msg = lv_label_create(ui_wifi_connect_ret);
-    lv_obj_set_width( wifi_connect_ret_msg, LV_SIZE_CONTENT);  /// 1
-    lv_obj_set_height( wifi_connect_ret_msg, LV_SIZE_CONTENT);   /// 1
-    lv_obj_set_align( wifi_connect_ret_msg, LV_ALIGN_CENTER );
-
-    lv_label_set_text_fmt( wifi_connect_ret_msg, "%s", p_msg->msg);
-    lv_obj_set_style_text_font(wifi_connect_ret_msg, &ui_font_font0, LV_PART_MAIN| LV_STATE_DEFAULT);
-
-    lv_timer_t * timer = lv_timer_create(timer_wifi_connect_ret_close, 1500, NULL);
-    lv_timer_set_repeat_count(timer, 1);
-}
-
 static void event_wifi_delete(lv_event_t * e)
 {
     lv_event_code_t code = lv_event_get_code(e);
-    lv_obj_t * ta = lv_event_get_target(e);
     if(code == LV_EVENT_CLICKED && !pending_wifi_command) {
 
         if( ui_wifi_connecting != NULL) {
@@ -665,7 +628,7 @@ static lv_obj_t * ui_wifi_details(lv_obj_t * parent, const char *p_ssid)
 
 static void event_wifi_details(lv_event_t * e)
 {
-    char *p_wifi_ssid="";
+    const char *p_wifi_ssid="";
 
     lv_event_code_t code = lv_event_get_code(e);
     lv_obj_t * ta = lv_event_get_target(e);
@@ -676,7 +639,7 @@ static void event_wifi_details(lv_event_t * e)
             if(ui_wifi_connecting == NULL) {
             	p_wifi_ssid= lv_list_get_btn_text(ui_wifi_list, ta);
 
-                strncpy((char *)__g_cur_wifi_ssid, p_wifi_ssid, sizeof(__g_cur_wifi_ssid));
+                strlcpy(__g_cur_wifi_ssid, p_wifi_ssid, sizeof(__g_cur_wifi_ssid));
                 lv_obj_add_flag(lv_layer_top(), LV_OBJ_FLAG_CLICKABLE);
                 ui_wifi_connecting = ui_wifi_details(lv_layer_top(), (const char *) p_wifi_ssid);
 
@@ -687,6 +650,18 @@ static void event_wifi_details(lv_event_t * e)
     }
 }
 
+// 已连接网络的信号取自后台实测值，不能沿用上一次扫描的快照。
+static lv_obj_t *active_wifi_icon;
+
+static const lv_img_dsc_t *signal_icon(int rssi)
+{
+    switch (wifi_rssi_level_get(rssi)) {
+        case 1: return &ui_img_wifi_1_png;
+        case 2: return &ui_img_wifi_2_png;
+        default: return &ui_img_wifi_3_png;
+    }
+}
+
 static void create_wifi_item(lv_obj_t * parent, const char *p_ssid, bool have_password, int rssi, bool is_connect)
 {
     lv_obj_t * btn = lv_btn_create(parent);
@@ -694,7 +669,7 @@ static void create_wifi_item(lv_obj_t * parent, const char *p_ssid, bool have_pa
     lv_obj_set_height(btn, 50);
     lv_obj_set_align(btn, LV_ALIGN_CENTER );
     if(is_connect) {
-    	lv_obj_set_style_bg_color(btn, lv_color_hex(0x529d53), LV_PART_MAIN | LV_STATE_DEFAULT );
+        lv_obj_set_style_bg_color(btn, lv_color_hex(wifi_state.phase == STATION_IP_READY ? 0x206354 : 0x745029), LV_PART_MAIN | LV_STATE_DEFAULT );
         lv_obj_add_event_cb(btn, event_wifi_details, LV_EVENT_CLICKED, NULL);
     } else {
     	lv_obj_set_style_bg_color(btn, lv_color_hex(0x2c2c2c), LV_PART_MAIN | LV_STATE_DEFAULT );
@@ -703,7 +678,8 @@ static void create_wifi_item(lv_obj_t * parent, const char *p_ssid, bool have_pa
 
     lv_obj_t * wifi_ssid = lv_label_create(btn);
     lv_label_set_text_fmt(wifi_ssid, "%s", p_ssid);
-    lv_obj_set_width( wifi_ssid, LV_SIZE_CONTENT);
+    lv_label_set_long_mode(wifi_ssid, LV_LABEL_LONG_CLIP);
+    lv_obj_set_width(wifi_ssid, 245);
     lv_obj_set_height( wifi_ssid, LV_SIZE_CONTENT);
     lv_obj_set_align( wifi_ssid, LV_ALIGN_LEFT_MID );
     lv_obj_set_style_text_font(wifi_ssid, &ui_font_font0, LV_PART_MAIN| LV_STATE_DEFAULT);
@@ -716,19 +692,8 @@ static void create_wifi_item(lv_obj_t * parent, const char *p_ssid, bool have_pa
     lv_obj_set_x( wifi_rssi_icon, -10 );
 
 
-    switch (wifi_rssi_level_get(rssi)) {
-		case 1:
-			lv_img_set_src(wifi_rssi_icon, &ui_img_wifi_1_png);
-			break;
-		case 2:
-			lv_img_set_src(wifi_rssi_icon, &ui_img_wifi_2_png);
-			break;
-		case 3:
-			lv_img_set_src(wifi_rssi_icon, &ui_img_wifi_3_png);
-			break;
-		default:
-			break;
-	}
+    lv_img_set_src(wifi_rssi_icon, signal_icon(rssi));
+    if (is_connect) active_wifi_icon = wifi_rssi_icon;
 
     if( have_password ) {
         lv_obj_t *  wifi_lock_icon= lv_img_create(btn);
@@ -743,8 +708,6 @@ static void create_wifi_item(lv_obj_t * parent, const char *p_ssid, bool have_pa
 static void wifi_list_init(void)
 {
 	if( ui_wifi_list != NULL){
-        ESP_LOGI(TAG, "lv_obj_del: ui_wifi_list");
-        //lv_obj_clean(ui_wifi_list);
         lv_obj_del(ui_wifi_list);
         ui_wifi_list=NULL;
 	}
@@ -753,9 +716,9 @@ static void wifi_list_init(void)
 
     lv_obj_set_align( ui_wifi_list, LV_ALIGN_CENTER );
     lv_obj_set_width( ui_wifi_list, 420);
-    lv_obj_set_height( ui_wifi_list, 330);
+    lv_obj_set_height( ui_wifi_list, 258);
     lv_obj_set_x( ui_wifi_list, 0 );
-    lv_obj_set_y( ui_wifi_list, 35 );
+    lv_obj_set_y( ui_wifi_list, 92 );
 
     lv_obj_set_style_bg_color(ui_wifi_list, lv_color_hex(0x101418), LV_PART_MAIN | LV_STATE_DEFAULT );
     lv_obj_set_style_bg_grad_color(ui_wifi_list, lv_color_hex(0x101418), LV_PART_MAIN | LV_STATE_DEFAULT );
@@ -765,8 +728,31 @@ static void wifi_list_init(void)
 }
 
 
+// 信号强度和倒数每秒都可能变化，只在当前网络或扫描结果变化时重建列表。
+static void render_wifi_list(void)
+{
+    active_wifi_icon = NULL;
+    wifi_list_init();
+    lv_obj_clear_flag(ui_wifi_list, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_flag(ui_wifi_scan_wait, LV_OBJ_FLAG_HIDDEN);
+    if (wifi_state.ssid[0]) {
+        create_wifi_item(ui_wifi_list, wifi_state.ssid, false, wifi_state.rssi, true);
+    }
+    for (unsigned i = 0; i < wifi_networks.cnt; ++i) {
+        const struct view_data_wifi_item *ap = &wifi_networks.aps[i];
+        if (strcmp(ap->ssid, wifi_state.ssid) != 0) {
+            create_wifi_item(ui_wifi_list, ap->ssid, ap->auth_mode, ap->rssi, false);
+        }
+    }
+    if (!lv_obj_get_child_cnt(ui_wifi_list)) {
+        lv_obj_t *hint = lv_label_create(ui_wifi_list);
+        lv_label_set_text_static(hint, "No networks found. Reopen to scan.");
+        lv_obj_set_style_text_font(hint, &lv_font_montserrat_16, 0);
+    }
+}
+
 void __ui_event_wifi_config( lv_event_t * e) {
-    lv_event_code_t event_code = lv_event_get_code(e);lv_obj_t * target = lv_event_get_target(e);
+    lv_event_code_t event_code = lv_event_get_code(e);
     if( event_code == LV_EVENT_SCREEN_LOAD_START) {
         lv_obj_clear_flag( ui_wifi_scan_wait, LV_OBJ_FLAG_HIDDEN );
         if( ui_wifi_list ) {
@@ -784,7 +770,8 @@ void wifi_list_event_init(void)
     lv_timer_pause(wifi_request_timer);
     ui_wifi_scan_wait = lv_spinner_create(ui_screen_wifi, 1000, 60);
     lv_obj_set_size(ui_wifi_scan_wait, 50, 50);
-    lv_obj_center(ui_wifi_scan_wait);
+    lv_obj_align(ui_wifi_scan_wait, LV_ALIGN_CENTER, 0, 92);
+    indicator_wifi_view_init();
     lv_obj_add_event_cb(ui_screen_wifi, __ui_event_wifi_config, LV_EVENT_SCREEN_LOAD_START, NULL);
 }
 
@@ -839,7 +826,11 @@ static void __view_event_handler(void* handler_args, esp_event_base_t base, int3
             }
             
 
-            struct tm *p_tm = localtime(&p_cfg->time);
+            // 配置是紧凑存储的，先复制到对齐的时间变量，再转换为本地时间。
+            time_t configured_time = p_cfg->time;
+            struct tm local;
+            struct tm *p_tm = localtime_r(&configured_time, &local);
+            if (!p_tm) break;
             char buf[32];
             if( p_tm->tm_year+1900 > 1970 ) {
                 lv_snprintf(buf, sizeof(buf), "%02d/%02d/%d", p_tm->tm_mday, p_tm->tm_mon +1, p_tm->tm_year+1900);
@@ -895,88 +886,37 @@ static void __view_event_handler(void* handler_args, esp_event_base_t base, int3
         }
 
         case VIEW_EVENT_WIFI_ST: {
-            ESP_LOGI(TAG, "event: VIEW_EVENT_WIFI_ST");
-            struct view_data_wifi_st *p_st = ( struct view_data_wifi_st *)event_data;
-            
-            uint8_t *p_src =NULL;
-            if ( p_st->is_connected ) {
-                switch (wifi_rssi_level_get( p_st->rssi )) {
-                    case 1:
-                        p_src = &ui_img_wifi_1_png;
-                        break;
-                    case 2:
-                        p_src = &ui_img_wifi_2_png;
-                        break;
-                    case 3:
-                        p_src = &ui_img_wifi_3_png;
-                        break;
-                    default:
-                        break;
-                }
-    
-            } else {
-                p_src = &ui_img_wifi_disconet_png;
-            }
+            const struct view_data_wifi_st *st = event_data;
+            bool changed = strcmp(wifi_state.ssid, st->ssid) != 0 ||
+                           (wifi_state.phase == STATION_IP_READY) != (st->phase == STATION_IP_READY);
+            bool update_icon = wifi_state.phase != st->phase ||
+                               wifi_rssi_level_get(wifi_state.rssi) != wifi_rssi_level_get(st->rssi);
+            wifi_state = *st;
+            indicator_wifi_view_update(st);
+            if (changed && lv_scr_act() == ui_screen_wifi && ui_wifi_list &&
+                !lv_obj_has_flag(ui_wifi_list, LV_OBJ_FLAG_HIDDEN)) render_wifi_list();
+            if (!update_icon) break;
 
-            lv_img_set_src(ui_wifi_st_1 , (void *)p_src);
-            lv_img_set_src(ui_wifi_st_2 , (void *)p_src);
-            lv_img_set_src(ui_wifi_st_3 , (void *)p_src);
-            lv_img_set_src(ui_wifi_st_4 , (void *)p_src);
-            lv_img_set_src(ui_wifi_st_5 , (void *)p_src);
-            lv_img_set_src(ui_wifi_st_6 , (void *)p_src);
-            lv_img_set_src(ui_wifi_st_7 , (void *)p_src);
+            // 关联成功但还在等待 DHCP 时使用琥珀色，取得地址后恢复原图标。
+            bool waiting = st->phase == STATION_WAIT_IP;
+            bool linked = waiting || st->phase == STATION_IP_READY;
+            const lv_img_dsc_t *p_src = linked ? signal_icon(st->rssi) : &ui_img_wifi_disconet_png;
+            if (linked && active_wifi_icon) lv_img_set_src(active_wifi_icon, p_src);
+            lv_obj_t *icons[] = {ui_wifi_st_1, ui_wifi_st_2, ui_wifi_st_3, ui_wifi_st_4,
+                                 ui_wifi_st_5, ui_wifi_st_6, ui_wifi_st_7};
+            for (unsigned i = 0; i < sizeof(icons) / sizeof(icons[0]); ++i) {
+                lv_img_set_src(icons[i], p_src);
+                lv_obj_set_style_img_recolor(icons[i], lv_color_hex(0xFFB263), 0);
+                lv_obj_set_style_img_recolor_opa(icons[i], waiting ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
+            }
             break;
         }
         case VIEW_EVENT_WIFI_LIST: {
-            ESP_LOGI(TAG, "event: VIEW_DATA_WIFI_LIST");
-
-            wifi_list_init(); // clear and init
-
-            lv_obj_clear_flag( ui_wifi_list, LV_OBJ_FLAG_HIDDEN );
-            lv_obj_add_flag( ui_wifi_scan_wait, LV_OBJ_FLAG_HIDDEN );
-
-            if( event_data == NULL) {
-                //lv_obj_add_flag( ui_wifi_scan_wait, LV_OBJ_FLAG_HIDDEN );
-                break;
-            }
-            struct view_data_wifi_list *p_list = ( struct view_data_wifi_list *)event_data;
-            bool have_password = true;
-        
-            if( p_list->is_connect) {
-                create_wifi_item(ui_wifi_list,  p_list->connect.ssid, p_list->connect.auth_mode, p_list->connect.ssid, true);
-            }
-            for( int i = 0; i < p_list->cnt; i++ ) {
-                ESP_LOGI(TAG, "ssid:%s, rssi:%d, auth mode:%d", p_list->aps[i].ssid, p_list->aps[i].rssi, p_list->aps[i].auth_mode);
-                if( p_list->is_connect ) {
-                    if( strcmp(p_list->aps[i].ssid, p_list->connect.ssid)  != 0) {
-                        create_wifi_item(ui_wifi_list, p_list->aps[i].ssid, p_list->aps[i].auth_mode, p_list->aps[i].rssi, false);
-                    }
-                } else {
-                    create_wifi_item(ui_wifi_list, p_list->aps[i].ssid, p_list->aps[i].auth_mode, p_list->aps[i].rssi, false);
-                }
-            }
+            wifi_networks = *(const struct view_data_wifi_list *)event_data;
+            render_wifi_list();
+            station_log_heap("Wi-Fi scan results");
             break;
         }
-        case VIEW_EVENT_WIFI_CONNECT_RET: {
-            ESP_LOGI(TAG, "event: VIEW_EVENT_WIFI_CONNECT_RET");
-            
-            lv_obj_t * cur_screen = lv_scr_act();
-        
-            if( cur_screen !=  ui_screen_wifi) {
-                break;
-            }
-            struct view_data_wifi_connet_ret_msg  *p_data = ( struct view_data_wifi_connet_ret_msg *) event_data;
-
-            // update wifi list
-            wifi_scan_pending = true;
-            submit_wifi_requests();
-
-            // show connect result
-            ui_wifi_connect_ret_init( p_data);
-
-            break;
-        }
-
         case VIEW_EVENT_SENSOR_DATA:
             indicator_history_record_indoor(event_data);
             indicator_indoor_view_update(event_data);

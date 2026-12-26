@@ -181,7 +181,7 @@ void indicator_countdown_view_bind(lv_obj_t *card)
     lv_obj_center(card_text);
     idle_card();
     lv_obj_add_flag(card, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_add_event_cb(card, open_countdown, LV_EVENT_CLICKED, NULL);
+    clock_bind_action(card, open_countdown);
 }
 
 bool indicator_countdown_due(void)

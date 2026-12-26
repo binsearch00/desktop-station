@@ -12,6 +12,7 @@ static time_t ringing_alarm;
 static unsigned ringing_minutes;
 static lv_timer_t *monitor;
 static bool editing, ringing, preview_ready;
+static bool waiting_for_default;
 static uint32_t last_pulse;
 static time_t preview_minute;
 
@@ -28,24 +29,39 @@ static void update_card(void)
     }
 }
 
+static void set_wheels(time_t initial)
+{
+    struct tm local = {0};
+    if (initial) localtime_r(&initial, &local);
+    lv_roller_set_selected(hours, local.tm_hour, LV_ANIM_OFF);
+    lv_roller_set_selected(minutes, local.tm_min, LV_ANIM_OFF);
+}
+
 static time_t selected_time(time_t now)
 {
-    if (!indicator_time_display_ready()) return 0;
     return indicator_alarm_next(now, lv_roller_get_selected(hours), lv_roller_get_selected(minutes));
 }
 
 static void show_preview(lv_event_t *event)
 {
-    time_t now = time(NULL);
-    time_t target = selected_time(now);
-    preview_minute = now / 60;
+    // 校时前已手动拨过滚轮就保留用户选择，否则首次校时后默认选下一分钟。
+    if (event) waiting_for_default = false;
     preview_ready = indicator_time_display_ready();
+    time_t now = time(NULL);
+    if (waiting_for_default && preview_ready) {
+        set_wheels(now + 60);
+        waiting_for_default = false;
+    }
+    time_t target = preview_ready ? selected_time(now) : 0;
+    preview_minute = now / 60;
     struct tm local;
     char date[40];
     if (!target || !localtime_r(&target, &local) || !strftime(date, sizeof(date), "%a, %b %d  /  %H:%M", &local)) {
+        lv_obj_add_state(save_button, LV_STATE_DISABLED);
         lv_label_set_text_static(preview, "Waiting for time sync");
         return;
     }
+    lv_obj_clear_state(save_button, LV_STATE_DISABLED);
     lv_label_set_text(preview, date);
 }
 
@@ -59,8 +75,13 @@ static void save_or_clear(lv_event_t *event)
 {
     if (!editing || ringing) return;
     bool clear = lv_event_get_target(event) == clear_button;
+    bool ready = indicator_time_display_ready();
+    time_t now = time(NULL);
+    time_t current = indicator_alarm_target();
+    // 触摸与轮询的先后顺序不固定，已到点的预约应先交给响铃逻辑处理。
+    if (current && ready && now >= current) return;
     // 重新计算，避免停留在设置页期间跨过选定分钟，保存了一个过去的时间。
-    time_t target = clear ? 0 : selected_time(time(NULL));
+    time_t target = !clear && ready ? selected_time(now) : 0;
     if (!clear && !target) {
         show_preview(NULL);
         return;
@@ -87,6 +108,7 @@ static void create_editor(lv_obj_t *clock)
     preview = clock_caption(editor, "", &lv_font_montserrat_22, MINT, 333);
     clear_button = clock_button(editor, 24, 390, 204, 66, PANEL, "Clear", save_or_clear);
     save_button = clock_button(editor, 252, 390, 204, 66, MINT, "Save", save_or_clear);
+    lv_obj_set_style_bg_color(save_button, lv_color_hex(0x43515E), LV_STATE_DISABLED);
 }
 
 static void open_editor(lv_event_t *event)
@@ -94,11 +116,9 @@ static void open_editor(lv_event_t *event)
     if (!monitor || ringing || editing) return;
     if (!editor) create_editor(lv_obj_get_parent(lv_event_get_target(event)));
     time_t target = indicator_alarm_target();
-    time_t initial = target ? target : time(NULL) + 60;
-    struct tm local = {0};
-    localtime_r(&initial, &local);
-    lv_roller_set_selected(hours, local.tm_hour, LV_ANIM_OFF);
-    lv_roller_set_selected(minutes, local.tm_min, LV_ANIM_OFF);
+    waiting_for_default = !target;
+    // 未校时且没有预约时先显示 00:00，show_preview 会在时间可用后补上默认值。
+    set_wheels(target);
     if (target) lv_obj_clear_flag(clear_button, LV_OBJ_FLAG_HIDDEN);
     else lv_obj_add_flag(clear_button, LV_OBJ_FLAG_HIDDEN);
     lv_obj_set_x(save_button, target ? 252 : 24);
@@ -149,11 +169,13 @@ static void start_ring(time_t target, unsigned elapsed_minutes)
         lv_label_set_text_static(ring_title, "Countdown finished");
         lv_label_set_text_fmt(ring_time, "%u min", ringing_minutes);
     }
-    if (ringing) return;
-    // 响铃时手指可能还按在下层按钮上，先让这次触摸结束。
+    // 新提醒出现时手指可能还按在底层按钮或上一个提醒的 Stop 上。
+    // 等待这次抬手后再接受新的 Stop，允许用户立刻主动停止。
+    clock_reset_tap();
     for (lv_indev_t *dev = lv_indev_get_next(NULL); dev; dev = lv_indev_get_next(dev)) {
         if (dev->proc.state == LV_INDEV_STATE_PRESSED) lv_indev_wait_release(dev);
     }
+    if (ringing) return;
     ringing = true;
     lv_obj_clear_flag(ring_panel, LV_OBJ_FLAG_HIDDEN);
     indicator_display_alarm(true);
@@ -162,6 +184,7 @@ static void start_ring(time_t target, unsigned elapsed_minutes)
 
 static void poll_alarm(lv_timer_t *timer)
 {
+    indicator_alarm_retry_clear();
     // 倒计时无需等待校时，闹钟正在响时也要继续检查它的截止点。
     unsigned elapsed_minutes = indicator_countdown_poll();
     time_t target = indicator_alarm_target();
@@ -192,7 +215,7 @@ void indicator_alarm_view_bind(lv_obj_t *card)
     lv_obj_center(card_text);
     update_card();
     lv_obj_add_flag(card, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_add_event_cb(card, open_editor, LV_EVENT_CLICKED, NULL);
+    clock_bind_action(card, open_editor);
     lv_obj_add_event_cb(lv_obj_get_parent(card), clock_loaded, LV_EVENT_SCREEN_LOADED, NULL);
 }
 

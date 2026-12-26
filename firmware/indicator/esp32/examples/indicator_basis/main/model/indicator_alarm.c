@@ -1,11 +1,14 @@
 #include "indicator_alarm.h"
 #include "indicator_storage.h"
+#include "esp_timer.h"
 #include "nvs.h"
 #include <stdint.h>
 
 #define ALARM_KEY "alarm-once-v1"
 static time_t target_time;
 static bool restored;
+static unsigned clear_retries;
+static int64_t retry_at_us;
 
 // 选择的时分一律对应第 0 秒。同一分钟已经开始，就选下一个日历日。
 time_t indicator_alarm_next(time_t now, int hour, int minute)
@@ -23,6 +26,7 @@ time_t indicator_alarm_next(time_t now, int hour, int minute)
 
 void indicator_alarm_restore(void)
 {
+    clear_retries = 0;
     target_time = 0;
     restored = false;
     int64_t saved = 0;
@@ -55,9 +59,21 @@ bool indicator_alarm_set(time_t target)
         return false;
     }
     target_time = target;
+    // 新预约一旦写入成功，旧预约的清理任务必须取消。
+    clear_retries = 0;
     restored = false;
     ESP_LOGI("alarm", "target=%lld", (long long)target);
     return true;
+}
+
+void indicator_alarm_retry_clear(void)
+{
+    if (!clear_retries || esp_timer_get_time() < retry_at_us) return;
+    --clear_retries;
+    if (!indicator_alarm_set(0)) {
+        retry_at_us = esp_timer_get_time() + 5000000LL;
+        if (!clear_retries) ESP_LOGW("alarm", "clear failed, restart may replay alarm");
+    }
 }
 
 bool indicator_alarm_poll(time_t now)
@@ -68,7 +84,12 @@ bool indicator_alarm_poll(time_t now)
     restored = false;
     if (now < target_time) return false;
     // 先消费再响铃。即使存储异常，也不能在同一次运行中反复触发。
-    if (!indicator_alarm_set(0)) target_time = 0;
+    if (!indicator_alarm_set(0)) {
+        target_time = 0;
+        // 先响铃，后台以单调时间限次重试，避免每次界面轮询都写 Flash。
+        clear_retries = 3;
+        retry_at_us = esp_timer_get_time() + 1000000LL;
+    }
     ESP_LOGI("alarm", "%s", expired ? "expired during restart" : "ringing");
     return !expired;
 }

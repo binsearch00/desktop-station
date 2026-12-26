@@ -1,401 +1,270 @@
 #include "indicator_wifi.h"
-
-#include "freertos/FreeRTOS.h"
-#include "freertos/event_groups.h"
-#include "esp_system.h"
-#include "esp_wifi.h"
-
-#include "lwip/err.h"
-#include "lwip/sys.h"
-#include "lwip/inet.h"
-#include "lwip/netdb.h"
-#include "lwip/sockets.h"
 #include "esp_event.h"
+#include "esp_heap_caps.h"
+#include "esp_netif.h"
+#include "esp_timer.h"
+#include "esp_wifi.h"
+#include "freertos/queue.h"
+#include "freertos/semphr.h"
 #include <stdatomic.h>
-
-
-#define WIFI_CONNECTED_BIT BIT0
-#define WIFI_FAIL_BIT      BIT1
-
-// Wi-Fi 驱动报告连接变化，界面发送扫描和连接请求，后台任务负责扫描和周期性重连。
-struct indicator_wifi
-{
-    struct view_data_wifi_st  st;
-    bool is_cfg;
-    int wifi_reconnect_cnt;  
-};
-
-static struct indicator_wifi _g_wifi_model;
-static SemaphoreHandle_t   __g_wifi_mutex;
-static SemaphoreHandle_t   __g_data_mutex;
-static SemaphoreHandle_t   __g_wifi_wake;
-static atomic_bool wifi_scan_requested;
-
-
-static int s_retry_num = 0;
-static int wifi_retry_max  = 3;
-
-
-static EventGroupHandle_t __wifi_event_group;
+#include <stdio.h>
+#include <string.h>
 
 static const char *TAG = "wifi-model";
+static esp_netif_t *station;
+static SemaphoreHandle_t wake;
+static QueueHandle_t commands;
+static atomic_bool scan_requested, disconnected, shutting_down;
 
-// 读写时都复制一份状态，调用方不用在拿着锁的情况下处理界面或网络操作。
-static void __wifi_st_set( struct view_data_wifi_st *p_st )
+struct wifi_command {
+    int32_t id;
+    struct view_data_wifi_config network;
+};
+
+// 系统事件只做记录和唤醒。扫描、切网和恢复都交给同一个任务，避免两个任务同时启停驱动。
+static void station_event(void *arg, esp_event_base_t base, int32_t id, void *data)
 {
-    xSemaphoreTake(__g_data_mutex, portMAX_DELAY);
-    memcpy( &_g_wifi_model.st, p_st, sizeof(struct view_data_wifi_st));
-    xSemaphoreGive(__g_data_mutex);
-}
-
-static void __wifi_st_get(struct view_data_wifi_st *p_st )
-{
-    xSemaphoreTake(__g_data_mutex, portMAX_DELAY);
-    memcpy(p_st, &_g_wifi_model.st, sizeof(struct view_data_wifi_st));
-    xSemaphoreGive(__g_data_mutex);
-}
-
-static void __wifi_event_handler(void* arg, esp_event_base_t event_base,
-                                int32_t event_id, void* event_data)
-{
-
-    switch (event_id)
-    {
-        case WIFI_EVENT_STA_START: {
-            ESP_LOGI(TAG, "wifi event: WIFI_EVENT_STA_START");
-            struct view_data_wifi_st st;
-            st.is_connected = false;
-            st.is_connecting = true;
-            memset(st.ssid, 0,  sizeof(st.ssid));
-            st.rssi = 0;
-            __wifi_st_set(&st);
-
-            esp_wifi_connect();
-            break;
+    if (base == IP_EVENT) {
+        if (id == IP_EVENT_STA_GOT_IP) {
+            const ip_event_got_ip_t *event = data;
+            if (event->esp_netif != station) return;
+            ESP_LOGI(TAG, "got ip:" IPSTR " gateway:" IPSTR,
+                     IP2STR(&event->ip_info.ip), IP2STR(&event->ip_info.gw));
+        } else if (id == IP_EVENT_STA_LOST_IP) {
+            ESP_LOGW(TAG, "IP_EVENT_STA_LOST_IP");
+        } else return;
+    } else if (id == WIFI_EVENT_STA_CONNECTED) {
+        const wifi_event_sta_connected_t *event = data;
+        ESP_LOGI(TAG, "WIFI_EVENT_STA_CONNECTED channel=%u", event->channel);
+    } else if (id == WIFI_EVENT_STA_DISCONNECTED) {
+        const wifi_event_sta_disconnected_t *event = data;
+        ESP_LOGW(TAG, "WIFI_EVENT_STA_DISCONNECTED reason=%u", event->reason);
+        // 仅在掉线时采样，最多每分钟一次，便于对照驱动警告和片内可用内存。
+        static int64_t next_sample_us;
+        int64_t now = esp_timer_get_time();
+        if (now >= next_sample_us) {
+            next_sample_us = now + 60000000LL;
+            const uint32_t caps = MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT;
+            ESP_LOGI(TAG, "internal heap free=%u largest=%u minimum=%u",
+                     (unsigned)heap_caps_get_free_size(caps),
+                     (unsigned)heap_caps_get_largest_free_block(caps),
+                     (unsigned)heap_caps_get_minimum_free_size(caps));
         }
-        case WIFI_EVENT_STA_CONNECTED: {
-            ESP_LOGI(TAG, "wifi event: WIFI_EVENT_STA_CONNECTED");
-            wifi_event_sta_connected_t *event = (wifi_event_sta_connected_t*) event_data;
-            struct view_data_wifi_st st;
-
-            __wifi_st_get(&st);
-            memset(st.ssid, 0,  sizeof(st.ssid));
-            memcpy(st.ssid, event->ssid, event->ssid_len);
-            st.rssi = -50; //todo
-            st.is_connected = true;
-            st.is_connecting = false;
-            __wifi_st_set(&st);
-            
-            esp_event_post_to(view_event_handle, VIEW_EVENT_BASE, VIEW_EVENT_WIFI_ST, &st, sizeof(struct view_data_wifi_st ), portMAX_DELAY);
-            
-            struct view_data_wifi_connet_ret_msg msg;
-            msg.ret = 0;
-            strcpy(msg.msg, "Connection successful");
-            esp_event_post_to(view_event_handle, VIEW_EVENT_BASE, VIEW_EVENT_WIFI_CONNECT_RET, &msg, sizeof(msg), portMAX_DELAY);
-            break;
-        }
-        case WIFI_EVENT_STA_DISCONNECTED: {
-            ESP_LOGI(TAG, "wifi event: WIFI_EVENT_STA_DISCONNECTED");
-
-            if ( (wifi_retry_max == -1) || s_retry_num < wifi_retry_max) {
-                esp_wifi_connect();
-                s_retry_num++;
-                ESP_LOGI(TAG, "retry to connect to the AP");
-
-            } else {
-                
-                // update list  todo
-                struct view_data_wifi_st st;
-        
-                __wifi_st_get(&st);
-                st.is_connected = false;
-                st.is_connecting = false;
-                __wifi_st_set(&st);
-
-                esp_event_post_to(view_event_handle, VIEW_EVENT_BASE, VIEW_EVENT_WIFI_ST, &st, sizeof(struct view_data_wifi_st ), portMAX_DELAY);
-                
-                char *p_str = "";
-                struct view_data_wifi_connet_ret_msg msg;
-                msg.ret = 0;
-                strcpy(msg.msg, "Connection failure");
-                esp_event_post_to(view_event_handle, VIEW_EVENT_BASE, VIEW_EVENT_WIFI_CONNECT_RET, &msg, sizeof(msg), portMAX_DELAY);
-            }
-            break;
-        }
-    default:
-        break;
-    }
+        atomic_store(&disconnected, true);
+    } else if (id == WIFI_EVENT_STA_START) {
+        ESP_LOGI(TAG, "WIFI_EVENT_STA_START");
+    } else return;
+    xSemaphoreGive(wake);
 }
 
-static void __ip_event_handler(void* arg, esp_event_base_t event_base,
-                                int32_t event_id, void* event_data)
+static void view_event(void *arg, esp_event_base_t base, int32_t id, void *data)
 {
-    if ( event_id == IP_EVENT_STA_GOT_IP) {
-        ip_event_got_ip_t* event = (ip_event_got_ip_t*) event_data;
-        ESP_LOGI(TAG, "got ip:" IPSTR, IP2STR(&event->ip_info.ip));
-        s_retry_num = 0;
-
-        //xEventGroupSetBits(__wifi_event_group, WIFI_CONNECTED_BIT);
-    }
-}
-
-
-// bool indicator_wifi_is_connect(char *p_ssid, int *p_rssi)
-// {
-//     return true; //todo
-// }
-
-static int __wifi_scan(wifi_ap_record_t *p_ap_info, uint16_t number)
-{
-    esp_err_t result = esp_wifi_set_mode(WIFI_MODE_STA);
-    if (result == ESP_OK) {
-        result = esp_wifi_start();
-    }
-    if (result == ESP_OK) {
-        result = esp_wifi_scan_start(NULL, true);
-    }
-    if (result == ESP_OK) {
-        result = esp_wifi_scan_get_ap_records(&number, p_ap_info);
-    }
-    if (result != ESP_OK) {
-        ESP_LOGW(TAG, "Wi-Fi scan unavailable: %s", esp_err_to_name(result));
-        return 0;
-    }
-    ESP_LOGI(TAG, "Wi-Fi scan returned %u access points", (unsigned)number);
-    return number;
-}
-
-
-static int __wifi_connect(const char *p_ssid, const char *p_password, int retry_num)
-{
-    wifi_retry_max = retry_num; //todo
-    s_retry_num =0;
-
-    wifi_config_t wifi_config = {0};
-    strlcpy((char *)wifi_config.sta.ssid, p_ssid, sizeof(wifi_config.sta.ssid));
-    ESP_LOGI(TAG, "ssid: %s", p_ssid);
-    if( p_password ) {
-        strlcpy((char *)wifi_config.sta.password, p_password, sizeof(wifi_config.sta.password));
-        wifi_config.sta.threshold.authmode = WIFI_AUTH_WPA2_PSK; //todo
+    if (id == VIEW_EVENT_SHUTDOWN || id == VIEW_EVENT_FACTORY_RESET) {
+        atomic_store(&shutting_down, true);
+    } else if (id == VIEW_EVENT_WIFI_LIST_REQ) {
+        atomic_store(&scan_requested, true);
     } else {
-        wifi_config.sta.threshold.authmode = WIFI_AUTH_OPEN;
+        struct wifi_command command = { .id = id };
+        if (id == VIEW_EVENT_WIFI_CONNECT) command.network = *(struct view_data_wifi_config *)data;
+        // 只执行最后一次手动选择。扫描使用单独的标志，不会覆盖连接请求。
+        xQueueOverwrite(commands, &command);
     }
-    wifi_config.sta.sae_pwe_h2e = WPA3_SAE_PWE_BOTH;
-
-    esp_wifi_stop();
-    ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA) );
-    ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_STA, &wifi_config) );
-
-    _g_wifi_model.is_cfg = true;
-
-    struct view_data_wifi_st st = {0};
-    st.is_connected = false;
-    st.is_connecting = false;
-    __wifi_st_set(&st);
-
-    ESP_ERROR_CHECK(esp_wifi_start());
-    //esp_wifi_connect();
-    
-    ESP_LOGI(TAG, "connect...");
-}
-
-static void __wifi_cfg_restore(void) 
-{
-    _g_wifi_model.is_cfg = false;
-    
-    struct view_data_wifi_st st = {0};
-    st.is_connected = false;
-    st.is_connecting = false;
-    __wifi_st_set(&st);
-
-    esp_event_post_to(view_event_handle, VIEW_EVENT_BASE, VIEW_EVENT_WIFI_ST, &st, sizeof(struct view_data_wifi_st ), portMAX_DELAY);
-
-    // restore and stop
-    esp_wifi_restore();
-}
-
-static void __wifi_shutdown(void) 
-{
-    _g_wifi_model.is_cfg = false;  //disable reconnect
-    
-    struct view_data_wifi_st st = {0};
-    st.is_connected = false;
-    st.is_connecting = false;
-    __wifi_st_set(&st);
-
-    esp_event_post_to(view_event_handle, VIEW_EVENT_BASE, VIEW_EVENT_WIFI_ST, &st, sizeof(struct view_data_wifi_st ), portMAX_DELAY);
-
-    esp_wifi_stop();
+    xSemaphoreGive(wake);
 }
 
 static void scan_and_publish_wifi_list(void)
 {
-    wifi_ap_record_t ap_info[WIFI_SCAN_LIST_SIZE];
-    int ap_count = __wifi_scan(ap_info, WIFI_SCAN_LIST_SIZE);
+    wifi_ap_record_t records[WIFI_SCAN_LIST_SIZE];
     struct view_data_wifi_list list = {0};
-    struct view_data_wifi_st st;
-    __wifi_st_get(&st);
-    list.is_connect = st.is_connected;
-    if (st.is_connected) {
-        strlcpy(list.connect.ssid, st.ssid, sizeof(list.connect.ssid));
-        list.connect.rssi = st.rssi;
+    uint16_t number = WIFI_SCAN_LIST_SIZE;
+    esp_err_t err = esp_wifi_scan_start(NULL, true);
+    if (err == ESP_OK) err = esp_wifi_scan_get_ap_records(&number, records);
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "Wi-Fi scan unavailable: %s", esp_err_to_name(err));
+        number = 0;
+    } else {
+        ESP_LOGI(TAG, "Wi-Fi scan returned %u access points", number);
     }
-    for (int i = 0; i < ap_count; ++i) {
-        const char *ssid = (const char *)ap_info[i].ssid;
-        int j = 0;
-        while (j < list.cnt && strcmp(list.aps[j].ssid, ssid) != 0) {
-            ++j;
-        }
-        if (j == list.cnt) {
+    for (unsigned i = 0; i < number; ++i) {
+        const char *ssid = (const char *)records[i].ssid;
+        unsigned j = 0;
+        while (j < list.cnt && strcmp(list.aps[j].ssid, ssid) != 0) ++j;
+        if (*ssid && j == list.cnt) {
             strlcpy(list.aps[j].ssid, ssid, sizeof(list.aps[j].ssid));
-            list.aps[j].rssi = ap_info[i].rssi;
-            list.aps[j].auth_mode = ap_info[i].authmode != WIFI_AUTH_OPEN;
+            list.aps[j].rssi = records[i].rssi;
+            list.aps[j].auth_mode = records[i].authmode != WIFI_AUTH_OPEN;
             ++list.cnt;
         }
     }
-    // This worker holds neither the LVGL mutex nor the view event task.
+    // 即使扫描失败也要让页面结束等待。这里没有持有 LVGL 锁。
     esp_event_post_to(view_event_handle, VIEW_EVENT_BASE, VIEW_EVENT_WIFI_LIST,
                       &list, sizeof(list), portMAX_DELAY);
 }
 
-static void __indicator_wifi_task(void *p_arg)
+static bool driver_ok(const char *operation, esp_err_t err)
 {
+    if (err == ESP_OK) return true;
+    ESP_LOGW(TAG, "%s: %s", operation, esp_err_to_name(err));
+    return false;
+}
+
+static void connect_station(bool restart)
+{
+    // 重新启动 STA 会让 ESP-IDF 重建 DHCP 会话。自动恢复不调用 restore 或 set_config。
+    if (restart) driver_ok("stop", esp_wifi_stop());
+    atomic_store(&disconnected, false);
+    if (!driver_ok("start", esp_wifi_start()) || !driver_ok("connect", esp_wifi_connect())) {
+        atomic_store(&disconnected, true);
+    }
+}
+
+static void retry_association(void)
+{
+    // 短暂掉线通常只需重新关联。驱动未启动时才需要额外启动一次。
+    esp_err_t err = esp_wifi_connect();
+    if (err == ESP_ERR_WIFI_NOT_STARTED) {
+        connect_station(false);
+    } else if (!driver_ok("reconnect", err)) {
+        atomic_store(&disconnected, true);
+    }
+}
+
+static bool apply_command(const struct wifi_command *command)
+{
+    driver_ok("stop before change", esp_wifi_stop());
+    if (command->id == VIEW_EVENT_WIFI_CFG_DELETE) {
+        ESP_LOGI(TAG, "forget requested");
+        driver_ok("forget", esp_wifi_restore());
+        // 删除后仍需能扫描，但不能再主动连接旧网络。
+        driver_ok("station mode", esp_wifi_set_mode(WIFI_MODE_STA));
+        driver_ok("scan mode", esp_wifi_start());
+        return false;
+    }
+
+    const struct view_data_wifi_config *network = &command->network;
+    wifi_config_t config = {0};
+    // SSID 最长 32 字节，驱动的定长数组恰好容纳满长名称，不要求末尾再加零。
+    memcpy(config.sta.ssid, network->ssid, strnlen(network->ssid, sizeof(config.sta.ssid)));
+    if (network->have_password) {
+        memcpy(config.sta.password, network->password, sizeof(config.sta.password));
+        config.sta.threshold.authmode = WIFI_AUTH_WPA2_PSK;
+    }
+    config.sta.sae_pwe_h2e = WPA3_SAE_PWE_BOTH;
+    if (!driver_ok("set station", esp_wifi_set_config(WIFI_IF_STA, &config))) {
+        driver_ok("scan mode", esp_wifi_start());
+        return false;
+    }
+    ESP_LOGI(TAG, "join requested");
+    connect_station(false);
+    return true;
+}
+
+static void publish_status(const struct wifi_recovery *state, const wifi_ap_record_t *ap,
+                           const esp_netif_ip_info_t *info, int64_t now)
+{
+    static const char *const phases[] = {
+        [STATION_UNCONFIGURED] = "unconfigured", [STATION_JOINING] = "joining",
+        [STATION_WAIT_IP] = "waiting-for-ip", [STATION_IP_READY] = "ip-ready",
+        [STATION_RETRY_WAIT] = "retry-wait",
+    };
+    static struct view_data_wifi_st previous;
     struct view_data_wifi_st st;
+    memset(&st, 0, sizeof(st));
+    st.phase = state->phase;
+    if (state->phase == STATION_IP_READY || state->phase == STATION_WAIT_IP) {
+        strlcpy(st.ssid, (const char *)ap->ssid, sizeof(st.ssid));
+        st.rssi = ap->rssi;
+    }
+    if (state->phase == STATION_IP_READY) {
+        snprintf(st.ip, sizeof(st.ip), IPSTR, IP2STR(&info->ip));
+        if (info->gw.addr) snprintf(st.gateway, sizeof(st.gateway), IPSTR, IP2STR(&info->gw));
+    } else if (state->phase == STATION_WAIT_IP || state->phase == STATION_RETRY_WAIT) {
+        st.retry_seconds = wifi_retry_seconds(state, now);
+    }
+    if (memcmp(&previous, &st, sizeof(st)) == 0) return;
+    if (st.phase != previous.phase) {
+        ESP_LOGI(TAG, "%s -> %s rssi=%d retry=%us", phases[previous.phase], phases[st.phase],
+                 st.rssi, st.retry_seconds);
+    }
+    // 队列满时下一轮重新发送最新状态，不让界面阻塞网络恢复。
+    if (esp_event_post_to(view_event_handle, VIEW_EVENT_BASE, VIEW_EVENT_WIFI_ST,
+                          &st, sizeof(st), 0) == ESP_OK) memcpy(&previous, &st, sizeof(st));
+}
 
-    while(1) {
+static void wifi_task(void *arg)
+{
+    wifi_config_t saved = {0};
+    bool configured = esp_wifi_get_config(WIFI_IF_STA, &saved) == ESP_OK && saved.sta.ssid[0];
+    struct wifi_recovery state;
+    wifi_recovery_reset(&state, configured, esp_timer_get_time());
+    if (configured) {
+        connect_station(false);
+    } else {
+        driver_ok("scan mode", esp_wifi_start());
+        uint8_t screen = SCREEN_WIFI_CONFIG;
+        esp_event_post_to(view_event_handle, VIEW_EVENT_BASE, VIEW_EVENT_SCREEN_START,
+                          &screen, sizeof(screen), portMAX_DELAY);
+    }
 
-        xSemaphoreTake(__g_wifi_wake, pdMS_TO_TICKS(5000));
-        if (atomic_exchange(&wifi_scan_requested, false)) {
+    while (!atomic_load(&shutting_down)) {
+        struct wifi_command command;
+        if (xQueueReceive(commands, &command, 0) == pdTRUE) {
+            configured = apply_command(&command);
+            wifi_recovery_reset(&state, configured, esp_timer_get_time());
+        }
+
+        // 即使错过了事件，也按实际 STA 和 netif 状态纠正显示。接口关闭后可能还留有旧地址。
+        bool lost = atomic_exchange(&disconnected, false);
+        wifi_ap_record_t ap = {0};
+        esp_netif_ip_info_t info = {0};
+        // 认证阶段也可能读到 AP 和 RSSI。等 STA 接口真正启用后才开始 DHCP 倒计时，
+        // 否则短暂的认证失败会反复清零掉线重试间隔。
+        bool associated = configured && esp_netif_is_netif_up(station) &&
+                          esp_wifi_sta_get_ap_info(&ap) == ESP_OK;
+        bool has_ip = associated && esp_netif_get_ip_info(station, &info) == ESP_OK &&
+                      info.ip.addr != 0;
+        int64_t now = esp_timer_get_time();
+        if (atomic_load(&shutting_down) || uxQueueMessagesWaiting(commands)) continue;
+        enum station_action action = wifi_recovery_step(&state, now, associated, has_ip, lost);
+        if (action != STATION_NONE) {
+            ESP_LOGW(TAG, "recovery: %s", associated ? "DHCP timeout, restart STA" :
+                     action == STATION_RESTART ? "join timeout, restart STA" : "retry association");
+            if (action == STATION_RESTART) connect_station(true);
+            else retry_association();
+        }
+        publish_status(&state, &ap, &info, now);
+        // 关联过程中驱动会拒绝扫描，等连接有结果再扫描，避免显示空列表。
+        if (state.phase != STATION_JOINING && atomic_exchange(&scan_requested, false)) {
             scan_and_publish_wifi_list();
         }
-        __wifi_st_get(&st);
-
-        if (!st.is_connected && _g_wifi_model.is_cfg && !st.is_connecting) {
-            // 驱动的立即重试用完后，用后台循环计数延后再次启动 Wi-Fi。
-            if( _g_wifi_model.wifi_reconnect_cnt > 5 ) {
-                ESP_LOGI(TAG, " Wifi reconnect...");
-                _g_wifi_model.wifi_reconnect_cnt =0;
-                wifi_retry_max = 3;
-                s_retry_num =0;
-
-                esp_wifi_stop();
-                ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA) );
-                ESP_ERROR_CHECK(esp_wifi_start());
-            }
-            _g_wifi_model.wifi_reconnect_cnt++;
-        }
-
+        xSemaphoreTake(wake, pdMS_TO_TICKS(1000));
     }
-}
-
-
-
-static void __view_event_handler(void* handler_args, esp_event_base_t base, int32_t id, void* event_data)
-{
-    switch (id)
-    {
-        case VIEW_EVENT_WIFI_LIST_REQ:
-            // 唤醒后台扫描，避免在处理界面事件的任务里等待扫描完成。
-            atomic_store(&wifi_scan_requested, true);
-            xSemaphoreGive(__g_wifi_wake);
-            break;
-        case VIEW_EVENT_WIFI_CONNECT: {
-            ESP_LOGI(TAG, "event: VIEW_EVENT_WIFI_CONNECT");
-            struct view_data_wifi_config * p_cfg = (struct view_data_wifi_config *)event_data;
-
-            if( p_cfg->have_password) {
-                __wifi_connect(p_cfg->ssid, p_cfg->password, 3);
-            } else {
-                __wifi_connect(p_cfg->ssid, NULL, 3);
-            }
-            break;
-        }  
-        case VIEW_EVENT_WIFI_CFG_DELETE: {
-            ESP_LOGI(TAG, "event: VIEW_EVENT_WIFI_CFG_DELETE");
-            __wifi_cfg_restore();
-            break;
-        }
-        case VIEW_EVENT_SHUTDOWN: {
-            ESP_LOGI(TAG, "event: VIEW_EVENT_SHUTDOWN");
-            __wifi_shutdown();
-            break;
-        }
-    default:
-        break;
-    }
-}
-
-static void __wifi_model_init(void)
-{
-    memset(&_g_wifi_model, 0, sizeof(_g_wifi_model));
+    driver_ok("shutdown", esp_wifi_stop());
+    vTaskDelete(NULL);
 }
 
 int indicator_wifi_init(void)
 {
-    __g_wifi_mutex  = xSemaphoreCreateMutex( );
-    __g_data_mutex  =  xSemaphoreCreateMutex();
-    __g_wifi_wake = xSemaphoreCreateBinary();
-    //__wifi_event_group = xEventGroupCreate();
-
-    __wifi_model_init();
-    
-    xTaskCreate(&__indicator_wifi_task, "__indicator_wifi_task", 1024 * 5, NULL, 10, NULL);
-
-
+    wake = xSemaphoreCreateBinary();
+    commands = xQueueCreate(1, sizeof(struct wifi_command));
+    ESP_ERROR_CHECK(wake && commands ? ESP_OK : ESP_ERR_NO_MEM);
     ESP_ERROR_CHECK(esp_netif_init());
     ESP_ERROR_CHECK(esp_event_loop_create_default());
-
-    esp_netif_create_default_wifi_sta();
+    station = esp_netif_create_default_wifi_sta();
+    ESP_ERROR_CHECK(station ? ESP_OK : ESP_ERR_NO_MEM);
 
     wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
     ESP_ERROR_CHECK(esp_wifi_init(&cfg));
-
-    esp_event_handler_instance_t instance_any_id;
-    esp_event_handler_instance_t instance_got_ip;
-    ESP_ERROR_CHECK(esp_event_handler_instance_register(WIFI_EVENT,
-                                                        ESP_EVENT_ANY_ID,
-                                                        &__wifi_event_handler,
-                                                        0,
-                                                        &instance_any_id));
-    ESP_ERROR_CHECK(esp_event_handler_instance_register(IP_EVENT,
-                                                        IP_EVENT_STA_GOT_IP,
-                                                        &__ip_event_handler,
-                                                        0,
-                                                        &instance_got_ip));
-
-
-    ESP_ERROR_CHECK(esp_event_handler_instance_register_with(view_event_handle, 
-                                                            VIEW_EVENT_BASE, VIEW_EVENT_WIFI_LIST_REQ, 
-                                                            __view_event_handler, NULL, NULL));
-
-    
-    ESP_ERROR_CHECK(esp_event_handler_instance_register_with(view_event_handle, 
-                                                            VIEW_EVENT_BASE, VIEW_EVENT_WIFI_CONNECT, 
-                                                            __view_event_handler, NULL, NULL));
-
-    ESP_ERROR_CHECK(esp_event_handler_instance_register_with(view_event_handle, 
-                                                            VIEW_EVENT_BASE, VIEW_EVENT_WIFI_CFG_DELETE, 
-                                                            __view_event_handler, NULL, NULL));
-
-    ESP_ERROR_CHECK(esp_event_handler_instance_register_with(view_event_handle, 
-                                                            VIEW_EVENT_BASE, VIEW_EVENT_SHUTDOWN, 
-                                                            __view_event_handler, NULL, NULL));
-
-    wifi_config_t wifi_cfg;
-    esp_wifi_get_config(WIFI_IF_STA, &wifi_cfg);
-   
-    if (strlen((const char *) wifi_cfg.sta.ssid)) {
-        _g_wifi_model.is_cfg = true;
-        ESP_LOGI(TAG, "last config ssid: %s",  wifi_cfg.sta.ssid);
-        ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
-        ESP_ERROR_CHECK(esp_wifi_start());
-    } else {
-        ESP_LOGI(TAG, "Not config wifi, Entry wifi config screen");
-        uint8_t screen = SCREEN_WIFI_CONFIG;
-        ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
-        ESP_ERROR_CHECK(esp_wifi_start());
-        esp_event_post_to(view_event_handle, VIEW_EVENT_BASE, VIEW_EVENT_SCREEN_START, &screen, sizeof(screen), portMAX_DELAY);
+    ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
+    ESP_ERROR_CHECK(esp_event_handler_register(WIFI_EVENT, ESP_EVENT_ANY_ID, station_event, NULL));
+    ESP_ERROR_CHECK(esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP, station_event, NULL));
+    ESP_ERROR_CHECK(esp_event_handler_register(IP_EVENT, IP_EVENT_STA_LOST_IP, station_event, NULL));
+    const int32_t events[] = {VIEW_EVENT_WIFI_LIST_REQ, VIEW_EVENT_WIFI_CONNECT,
+                              VIEW_EVENT_WIFI_CFG_DELETE, VIEW_EVENT_SHUTDOWN, VIEW_EVENT_FACTORY_RESET};
+    for (unsigned i = 0; i < sizeof(events) / sizeof(events[0]); ++i) {
+        ESP_ERROR_CHECK(esp_event_handler_instance_register_with(view_event_handle, VIEW_EVENT_BASE,
+                        events[i], view_event, NULL, NULL));
     }
-
+    ESP_ERROR_CHECK(xTaskCreate(wifi_task, "wifi", 6144, NULL, 10, NULL) == pdPASS ? ESP_OK : ESP_ERR_NO_MEM);
     return 0;
 }

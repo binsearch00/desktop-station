@@ -11,7 +11,8 @@
 #include "indicator_history.h"
 #include "indicator_view.h"
 #include "indicator_alarm_view.h"
-//#include "indicator_controller.h"
+#include "memory/station_heap_log.h"
+#include "indicator_controller.h"
 
 static const char *TAG = "app_main";
 
@@ -51,9 +52,11 @@ void app_main(void)
     ESP_ERROR_CHECK(esp_event_loop_create(&view_event_task_args, &view_event_handle));
 
 
+    station_log_heap("before UI");
     lv_port_sem_take();
     indicator_view_init();
     lv_port_sem_give();
+    station_log_heap("after UI");
 
     indicator_model_init();
     // 闹钟恢复需要先初始化 NVS、时区、背光和串口，不依赖用户进入时钟页。
@@ -62,21 +65,15 @@ void app_main(void)
     lv_port_sem_give();
     indicator_controller_init();
 
-    static char buffer[128];    /* Make sure buffer is enough for `sprintf` */
+    // 后台任务启动后再采一次，避免每轮写入日志。
+    bool startup_pending = true;
     while (1) {
         // 在主任务检查是否该写历史快照，避免触摸或绘图回调等待 Flash 写入。
         indicator_history_checkpoint();
-        // sprintf(buffer, "   Biggest /     Free /    Total\n"
-        //         "\t  DRAM : [%8d / %8d / %8d]\n"
-        //         "\t PSRAM : [%8d / %8d / %8d]",
-        //         heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL),
-        //         heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
-        //         heap_caps_get_total_size(MALLOC_CAP_INTERNAL),
-        //         heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM),
-        //         heap_caps_get_free_size(MALLOC_CAP_SPIRAM),
-        //         heap_caps_get_total_size(MALLOC_CAP_SPIRAM));
-        // ESP_LOGI("MEM", "%s", buffer);
-
         vTaskDelay(pdMS_TO_TICKS(10000));
+        if (startup_pending) {
+            station_log_heap("startup +10s");
+            startup_pending = false;
+        }
     }
 }

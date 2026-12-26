@@ -20,7 +20,6 @@
 struct indicator_display
 {
     struct view_data_display cfg;
-    bool timer_st;  // true, running , false:  stop
     bool display_st;
 };
 
@@ -31,6 +30,7 @@ static SemaphoreHandle_t       __g_data_mutex;
 
 static esp_timer_handle_t      sleep_timer_handle;
 static SemaphoreHandle_t       __g_timer_mutex;
+static bool sleep_armed;  // 只在持有定时器锁时读写。
 
 static bool init_done_flag = false;
 static bool alarm_active;
@@ -46,32 +46,6 @@ static void __display_cfg_get(struct view_data_display *p_data )
     xSemaphoreTake(__g_data_mutex, portMAX_DELAY);
     memcpy(p_data, &__g_display_model.cfg, sizeof(struct view_data_display));
     xSemaphoreGive(__g_data_mutex);
-}
-
-static void __timer_st_set( bool st )
-{
-    xSemaphoreTake(__g_data_mutex, portMAX_DELAY);
-    __g_display_model.timer_st = st;
-    xSemaphoreGive(__g_data_mutex);
-}
-
-static bool __timer_st_get(void)
-{
-    xSemaphoreTake(__g_data_mutex, portMAX_DELAY);
-    bool flag =  __g_display_model.timer_st;
-    xSemaphoreGive(__g_data_mutex);
-    return flag;
-}
-
-static void __display_st_set( bool st )
-{
-    xSemaphoreTake(__g_data_mutex, portMAX_DELAY);
-    bool changed = __g_display_model.display_st != st;
-    __g_display_model.display_st = st;
-    xSemaphoreGive(__g_data_mutex);
-    if (changed) {
-        ESP_LOGI(TAG, "backlight=%s", st ? "on" : "off");
-    }
 }
 
 static bool __display_st_get(void)
@@ -137,10 +111,13 @@ static void __lcd_bl_set(int brightness )
 
 static void __lcd_bl_on(void)
 {
-    struct view_data_display cfg;
-    __display_cfg_get(&cfg);
-    __lcd_bl_set(cfg.brightness);
-    __display_st_set(true);
+    // 背光和逻辑状态一起更新，避免响铃结束时读到一半的开屏状态。
+    xSemaphoreTake(__g_data_mutex, portMAX_DELAY);
+    bool changed = !__g_display_model.display_st;
+    __lcd_bl_set(__g_display_model.cfg.brightness);
+    __g_display_model.display_st = true;
+    xSemaphoreGive(__g_data_mutex);
+    if (changed) ESP_LOGI(TAG, "backlight=on");
 }
 
 static void __lcd_bl_off(void)
@@ -167,34 +144,33 @@ void indicator_display_alarm(bool active)
 
 static void __sleep_mode_timer_callback(void* arg)
 {
-    ESP_LOGI(TAG, "sleep mode, lcd bl off");
-    __lcd_bl_off();
-    __timer_st_set(false);
-
-    bool st=0;
-    st = 0;
-    esp_event_post_to(view_event_handle, VIEW_EVENT_BASE, VIEW_EVENT_SCREEN_CTRL, &st, sizeof(st), portMAX_DELAY);
-}
-
-static void __timer_stop(void)
-{
-    if(  __timer_st_get()) {
-        xSemaphoreTake(__g_timer_mutex, portMAX_DELAY);
-        ESP_ERROR_CHECK(esp_timer_stop(sleep_timer_handle));
+    xSemaphoreTake(__g_timer_mutex, portMAX_DELAY);
+    // 单次定时器到期时先出队再执行回调。期间可能已重新计时或关闭自动息屏。
+    if (!sleep_armed || esp_timer_is_active(sleep_timer_handle)) {
         xSemaphoreGive(__g_timer_mutex);
-        __timer_st_set(false);
+        return;
     }
+    sleep_armed = false;
+    __lcd_bl_off();
+    xSemaphoreGive(__g_timer_mutex);
+
+    bool st = false;
+    esp_event_post_to(view_event_handle, VIEW_EVENT_BASE, VIEW_EVENT_SCREEN_CTRL, &st, sizeof(st), portMAX_DELAY);
 }
 
 static void __sleep_mode_restart(bool en, int min)
 {
-    __timer_stop();   
-    if( ! en  || min ==0) {
-        return;
-    }
-    __timer_st_set(true);
+    // 将停止和重启放进同一个临界区。已出队的定时器无需再停止。
     xSemaphoreTake(__g_timer_mutex, portMAX_DELAY);
-    ESP_ERROR_CHECK(esp_timer_start_once(sleep_timer_handle, (uint64_t) min *60 * 1000000 ));
+    if (sleep_armed) {
+        esp_err_t err = esp_timer_stop(sleep_timer_handle);
+        if (err != ESP_ERR_INVALID_STATE) ESP_ERROR_CHECK(err);
+        sleep_armed = false;
+    }
+    if (en && min > 0) {
+        ESP_ERROR_CHECK(esp_timer_start_once(sleep_timer_handle, (uint64_t)min * 60000000));
+        sleep_armed = true;
+    }
     xSemaphoreGive(__g_timer_mutex);
 }
 
@@ -203,12 +179,11 @@ static void __sleep_mode_init( bool  sleep_mode_en, int sleep_mode_time_min)
     const esp_timer_create_args_t timer_args = {
             .callback = &__sleep_mode_timer_callback,
             /* argument specified here will be passed to timer callback function */
-            .arg = (void*) sleep_timer_handle,
+            .arg = NULL,
             .name = "sleep mode"
     };
     ESP_ERROR_CHECK( esp_timer_create(&timer_args, &sleep_timer_handle));
     
-    __timer_st_set(false);
     __sleep_mode_restart(sleep_mode_en, sleep_mode_time_min);
 }
 
@@ -257,15 +232,11 @@ static void __view_event_handler(void* handler_args, esp_event_base_t base, int3
     {
         case VIEW_EVENT_BRIGHTNESS_UPDATE: {
             int *p_brightness= (int *)event_data;
-            struct view_data_display cfg;
-
-            ESP_LOGI(TAG, "event: VIEW_EVENT_BRIGHTNESS_UPDATE, brightnes:%d", *p_brightness);
-         
-            __lcd_bl_set(*p_brightness);
-           
-            __display_cfg_get(&cfg);
-            cfg.brightness=*p_brightness;
-            __display_cfg_set(&cfg);
+            ESP_LOGI(TAG, "brightness=%d", *p_brightness);
+            xSemaphoreTake(__g_data_mutex, portMAX_DELAY);
+            __g_display_model.cfg.brightness = *p_brightness;
+            if (__g_display_model.display_st || alarm_active) __lcd_bl_set(*p_brightness);
+            xSemaphoreGive(__g_data_mutex);
             break;
         }
         case VIEW_EVENT_DISPLAY_CFG_APPLY: {
@@ -297,7 +268,7 @@ int indicator_display_init(void)
     __display_cfg_get(&cfg);
 
     __lcd_bl_init(cfg.brightness);
-    __display_st_set(true);
+    __g_display_model.display_st = true;
 
     __sleep_mode_init(cfg.sleep_mode_en, cfg.sleep_mode_time_min);
 
@@ -340,5 +311,6 @@ int indicator_display_on(void)
 int indicator_display_off(void)
 {
     __lcd_bl_off();
-    __timer_stop();
+    __sleep_mode_restart(false, 0);
+    return 0;
 }

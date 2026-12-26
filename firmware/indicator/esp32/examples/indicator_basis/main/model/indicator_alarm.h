@@ -9,3 +9,5 @@ void indicator_alarm_restore(void);
 time_t indicator_alarm_target(void);
 bool indicator_alarm_set(time_t target);
 bool indicator_alarm_poll(time_t now);
+// 即便内存中的预约已消费，仍需处理未成功持久化的清除请求。
+void indicator_alarm_retry_clear(void);
