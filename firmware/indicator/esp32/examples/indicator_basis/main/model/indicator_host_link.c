@@ -1,7 +1,9 @@
 #include "host_status.h"
+#include "host_discovery.h"
 #include "indicator_time.h"
 #include "mac_address.h"
 
+#include "esp_event.h"
 #include "esp_netif.h"
 #include "esp_netif_net_stack.h"
 #include "esp_timer.h"
@@ -52,13 +54,18 @@ static bool add_sender_mac(const char *text, const char *setting)
     return true;
 }
 
-// 发送端和接收端用同一密钥为负载计算 HMAC。比较时遍历全部字节，避免提前退出。
+static bool sign_payload(const uint8_t *payload, size_t size, uint8_t *signature)
+{
+    const mbedtls_md_info_t *hash = mbedtls_md_info_from_type(MBEDTLS_MD_SHA256);
+    return hash && mbedtls_md_hmac(hash, host_key, sizeof(host_key),
+                                   payload, size, signature) == 0;
+}
+
+// 发现请求和原状态包共用本机密钥。比较时遍历全部字节，避免提前退出。
 static bool valid_signature(const uint8_t *packet, size_t payload_size)
 {
     uint8_t expected[HOST_STATUS_MAC_SIZE];
-    const mbedtls_md_info_t *hash = mbedtls_md_info_from_type(MBEDTLS_MD_SHA256);
-    if (hash == NULL || mbedtls_md_hmac(hash, host_key, sizeof(host_key),
-                                        packet, payload_size, expected) != 0) {
+    if (!sign_payload(packet, payload_size, expected)) {
         return false;
     }
     uint8_t difference = 0;
@@ -111,6 +118,35 @@ static bool trusted_sender(const struct sockaddr_in *peer)
         .ip = {.addr = peer->sin_addr.s_addr},
     };
     return sender.station && esp_netif_tcpip_exec(check_sender_mac, &sender) == ESP_OK;
+}
+
+// 直接复用接收心跳的套接字，只给请求者回包。发现成功不代表 Mac 状态已更新。
+static void reply_to_discovery(int descriptor, const struct sockaddr_in *peer,
+                               const uint8_t *packet)
+{
+    if (!peer->sin_port || memcmp(packet, "DSQ1", 4) ||
+        !valid_signature(packet, HOST_QUERY_SIZE)) {
+        return;
+    }
+    esp_netif_t *sta = esp_netif_get_handle_from_ifkey("WIFI_STA_DEF");
+    esp_netif_ip_info_t info;
+    uint8_t reply[HOST_ANSWER_SIZE + HOST_STATUS_MAC_SIZE];
+    if (!sta || !esp_netif_is_netif_up(sta) ||
+        esp_netif_get_ip_info(sta, &info) != ESP_OK ||
+        !host_discovery_answer(packet, peer->sin_addr.s_addr, info.ip.addr,
+                               info.netmask.addr, reply) ||
+        !trusted_sender(peer) ||
+        !sign_payload(reply, HOST_ANSWER_SIZE, reply + HOST_ANSWER_SIZE)) {
+        return;
+    }
+    // 每轮心跳前都有握手，只记录本次开机首次成功发出回复。
+    static bool logged;
+    int sent = sendto(descriptor, reply, sizeof(reply), 0,
+                      (const struct sockaddr *)peer, sizeof(*peer));
+    if (sent == (int)sizeof(reply) && !logged) {
+        ESP_LOGI(TAG, "Replied to authenticated Mac discovery");
+        logged = true;
+    }
 }
 
 static int open_host_socket(void)
@@ -170,6 +206,11 @@ static void host_link_task(void *arg)
         }
         // 用本机开机后的时间算离线间隔，避免校时改变超时判断。
         int64_t received = esp_timer_get_time();
+        if (length == HOST_QUERY_SIZE + HOST_STATUS_MAC_SIZE &&
+            peer_length >= sizeof(peer) && peer.sin_family == AF_INET) {
+            reply_to_discovery(descriptor, &peer, packet);
+            // 继续经过下方的离线超时判断。探测包不能延长首页 Online 状态。
+        }
         bool was_online = status.online;
         bool had_quota = was_online && status.five_hour.available && status.weekly.available;
         struct timeval now;

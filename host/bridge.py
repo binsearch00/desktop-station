@@ -14,8 +14,8 @@ import psutil
 
 from codex_status import CodexState, summarize
 from codex_quota import QuotaPoller
+from discovery import Discovery, PORT
 
-PORT = 44831
 # 网络字节序与 D1S 的 host_status.c 对应。两种报文由 DSH1 和 DSH2 区分。
 FORMAT = struct.Struct("!4sQ4B")
 QUOTA_FORMAT = struct.Struct("!BIBI")
@@ -43,14 +43,19 @@ def measure():
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--target", required=True, type=ipaddress.IPv4Address)
+    parser.add_argument("--target", type=ipaddress.IPv4Address,
+                        help="Fixed D1S address, or initial hint with --discover")
+    parser.add_argument("--discover", nargs="+", metavar="INTERFACE",
+                        help="Verify D1S before each update on these LAN interfaces")
     parser.add_argument("--key-file", required=True, type=Path)
     parser.add_argument("--once", action="store_true", help="Send one measurement and exit")
     parser.add_argument("--codex-command", type=Path, help="Read quota using this Codex executable")
     parser.add_argument("--codex-quiet-status", action="store_true",
                         help="Send the quiet-running status to D1S firmware 0.5.9 or later")
     args = parser.parse_args()
-    if args.target.is_global or args.target.is_multicast or args.target.is_unspecified:
+    if not args.target and not args.discover:
+        parser.error("specify --target or --discover")
+    if args.target and (args.target.is_global or args.target.is_multicast or args.target.is_unspecified):
         parser.error("target must be a non-global unicast LAN IPv4 address")
     try:
         key = bytes.fromhex(args.key_file.read_text().strip())
@@ -69,9 +74,12 @@ def main():
             threading.Thread(target=quota.poll, daemon=True).start()
 
     psutil.cpu_percent(interval=0.2)
-    target = (str(args.target), PORT)
+    # 旧固件仍可用固定目标。开启发现后，固定地址只是提示，不能绕过握手。
+    discovery = Discovery(args.discover, args.target) if args.discover else None
+    last_peer = False
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as transport:
         while True:
+            started = time.monotonic()
             codex = summarize()
             # 旧固件认识 Running。只有显式启用扩展状态时才发送新枚举值。
             if codex == CodexState.RUNNING_QUIET and not args.codex_quiet_status:
@@ -79,14 +87,25 @@ def main():
             packet = pack_status(key, time.time_ns() // 1000000, *measure(), codex,
                                  quota.current() if quota else None)
             try:
-                transport.sendto(packet, target)
+                if discovery:
+                    peer = discovery.send(key, packet)
+                    if peer != last_peer:
+                        if peer:
+                            print(f"D1S verified on {peer[0]} at {peer[1]}", flush=True)
+                        else:
+                            print("D1S unavailable, withholding status", flush=True)
+                        last_peer = peer
+                    if args.once and not peer:
+                        raise SystemExit("No authenticated D1S reply")
+                else:
+                    transport.sendto(packet, (str(args.target), PORT))
             except OSError as error:
                 if args.once:
                     raise
                 print(f"Desktop Station send failed: {error}", flush=True)
             if args.once:
                 return
-            time.sleep(5)
+            time.sleep(max(0.1, 5 - (time.monotonic() - started)))
 
 
 if __name__ == "__main__":

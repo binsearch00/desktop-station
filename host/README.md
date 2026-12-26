@@ -4,7 +4,13 @@ Mac mini 通过局域网提供主机在线状态、CPU／内存／磁盘使用�
 
 ## 本机运行
 
-Mac 状态发送器需要 Python 3.9 或更新版本。安装 `host/requirements.txt` 后，在仓库根目录运行以下命令。地址取 D1S 当前的局域网 IPv4。
+Mac 状态发送器需要 Python 3.9 或更新版本。安装 `host/requirements.txt` 后，在仓库根目录运行。D1S 使用 0.5.18-dev 或更新固件时可启用自动发现。用 `ifconfig` 核对实际连接家庭网络的接口名，仅列出允许用于发现的接口。
+
+```sh
+python3 host/bridge.py --discover en0 en1 --key-file work/v0.3/host-private/mac-link.key
+```
+
+旧版固件或需要固定发送目标时，使用 D1S 当前的局域网 IPv4。
 
 ```sh
 python3 host/bridge.py --target 192.168.1.25 --key-file work/v0.3/host-private/mac-link.key
@@ -26,7 +32,15 @@ python3 host/bridge.py --target 192.168.1.25 --key-file work/v0.3/host-private/m
 
 从 D1S 固件 `0.3.3-dev` 起，可为发送器增加参数 `--codex-command /Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex`。发送器用桌面端内置的 Codex 读取当前登录账号的通用额度，每 120 秒查询一次，并继续每五秒发送局域网心跳。查询失败时，成功读取的额度最多保留十分钟。窗口重置时间已过时，会等待新读数。[App Server 额度接口](https://learn.chatgpt.com/docs/app-server#6-rate-limits-chatgpt)
 
-UDP 消息通过 HMAC-SHA256 验证，Mac 单向发送到 D1S 的 UDP `44831`。`DSH1` 传输时间戳、三个利用率百分比和项目状态。启用额度时，`DSH2` 另传输 5 小时及每周窗口的剩余百分比与 UTC 重置时间。`0.3.3-dev` 两种心跳都能接收。固件验证时间窗口和递增时间戳，停止收到有效帧超过十五秒后清空显示。
+UDP 消息通过 HMAC-SHA256 验证，Mac 将状态单播到 D1S 的 UDP `44831`。`DSH1` 传输时间戳、三个利用率百分比和项目状态。启用额度时，`DSH2` 另传输 5 小时及每周窗口的剩余百分比与 UTC 重置时间。`0.3.3-dev` 两种心跳都能接收。固件验证时间窗口和递增时间戳，停止收到有效帧超过十五秒后清空显示。
+
+## D1S 地址自动发现
+
+- 使用 `--discover` 后，每轮先向上次成功的地址发送签名询问。首次启动也可加 `--target` 提供初始地址。没有候选地址或 0.8 秒内未收到有效回复时，按当前掩码向该接口的子网广播一次询问，失败再尝试下一张网卡。只使用指定接口上的 RFC 1918 私网 IPv4。
+- 询问 `DSQ1` 包含 Mac IPv4 和 16 字节随机数。D1S 检查签名、请求方地址、子网和已配置的网卡，向请求的来源端口单播 `DSA1`，回传相同的地址和随机数并附上自身 IPv4。两种包均使用原配对密钥签名，建议每台 D1S 使用独立密钥。
+- Mac 核对回复来源、端口、随机数和签名，才在同一套接字上单播状态，缓存地址和网卡。只更新内存，服务重启会重新发现。没有有效回复时跳过这一轮，约 5 秒后重试。`--once` 未发现时以非零状态退出。握手本身不点亮 Online，实际心跳仍须通过设备校时和原有验证。
+- 使用登录服务时，先更新 D1S，再用相同密钥和 `--discover en0 en1 --once` 验证。成功后在 LaunchAgent 的 `ProgramArguments` 中加入三个独立参数 `--discover`、`en0`、`en1`，保留原有的密钥和 Codex 参数并重载服务。仅修改磁盘文件不会改变正在运行的进程。
+- 部分路由器会过滤广播。若单播可用，保留 DHCP 地址预留并用 `--target` 提供提示。仅用 `--target` 时仍会按固定地址发送，不发起握手。局域网隔离可能阻断两种模式。
 
 ## 按网卡识别 Mac mini
 
@@ -36,6 +50,6 @@ UDP 消息通过 HMAC-SHA256 验证，Mac 单向发送到 D1S 的 UDP `44831`。
 
 在 macOS 的终端中用 `ifconfig en0` 和 `ifconfig en1` 核对当前接口的 `ether` 值。受限环境可能返回 `02:00:00:00:00:00`。构建会拒绝该占位值并提示对应配置项。
 
-`bridge.py --target` 填的是 **D1S 的接收地址**。D1S 更换自己的 IP 后，需要把状态发送服务指向新的接收地址。
+仅使用 `bridge.py --target` 时，D1S 更换自己的 IP 后需要手动调整接收地址。自动发现与上面的发送方网卡校验可以同时启用。
 
 [V0.3 开发记录](../docs/v0.3.md)
